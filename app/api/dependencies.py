@@ -8,8 +8,16 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.core.safety import SafetyPolicy
 from app.db.models import UserModel
 from app.db.session import get_db
+from app.evaluation import (
+    EvaluationDatasetService,
+    EvaluationEngine,
+    EvaluationReportService,
+    EvaluationRunner,
+    EvaluationScorer,
+)
 from app.learning.job_manager import BackgroundJobManager
 from app.learning.scheduler import ScheduledLearningService
 from app.memory.episodic import PostgresEpisodicMemory
@@ -158,6 +166,39 @@ def get_workflow_service(
 ) -> WorkflowService:
     """Provide a request-scoped WorkflowService."""
     return WorkflowService(db=db, tool_registry=tool_registry, settings=settings)
+
+
+def get_evaluation_dataset_service(
+    db: Session = Depends(get_db),
+) -> EvaluationDatasetService:
+    """Provide a request-scoped EvaluationDatasetService."""
+    return EvaluationDatasetService(db=db)
+
+
+def get_evaluation_report_service(
+    db: Session = Depends(get_db),
+) -> EvaluationReportService:
+    """Provide a request-scoped EvaluationReportService."""
+    return EvaluationReportService(db=db)
+
+
+def get_evaluation_runner(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    tool_registry: ToolRegistry = Depends(get_tool_registry),
+) -> EvaluationRunner:
+    """Provide a request-scoped EvaluationRunner."""
+    safety = SafetyPolicy(
+        allowed_tools=settings.allowed_tools,
+        require_approval_for_external=settings.require_approval_for_external_actions,
+    )
+    return EvaluationRunner(
+        db=db,
+        dataset_service=EvaluationDatasetService(db=db),
+        engine=EvaluationEngine(tool_registry=tool_registry, safety_policy=safety, settings=settings),
+        scorer=EvaluationScorer(),
+        settings=settings,
+    )
 
 
 def extract_request_token(

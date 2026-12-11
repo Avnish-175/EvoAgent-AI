@@ -125,6 +125,11 @@ class Settings(BaseSettings):
     workflow_max_retries: int = Field(default=1, ge=0, le=3)
     workflow_max_duration_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
 
+    # Phase 9.1 Evaluation Framework
+    evaluation_max_batch_size: int = Field(default=50, ge=1, le=200)
+    evaluation_default_timeout_seconds: float = Field(default=30.0, ge=1.0, le=120.0)
+    evaluation_allow_llm_judge: bool = False
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def sqlalchemy_database_uri(self) -> str:

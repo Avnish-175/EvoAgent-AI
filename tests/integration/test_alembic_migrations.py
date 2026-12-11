@@ -13,10 +13,11 @@ def test_alembic_revision_graph_order():
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0006_phase8_2_research_workflows"]
+    assert heads == ["0007_phase9_1_evaluation_framework"]
 
     revisions = [rev.revision for rev in script.walk_revisions()]
     assert revisions == [
+        "0007_phase9_1_evaluation_framework",
         "0006_phase8_2_research_workflows",
         "0005_phase6_approvals_audit",
         "0004_phase6_auth_rbac_isolation",
@@ -53,6 +54,10 @@ def test_alembic_offline_sql_generation(capsys):
         "workflows",
         "workflow_versions",
         "workflow_executions",
+        "evaluation_datasets",
+        "evaluation_cases",
+        "evaluation_runs",
+        "evaluation_results",
     ]
     for tbl in expected_tables:
         assert f"CREATE TABLE {tbl}" in sql_text

@@ -77,6 +77,17 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - Proposes `artifact_type="workflow"` in `pending` state from repeated validated completed episodes (`WORKFLOW_MIN_EVIDENCE_EPISODES`), requiring explicit approval and activation before materializing a private `WorkflowModel`.
 - **Research & Workflows API & UI (`/api/v1/research/*`, `/api/v1/workflows/*`, `ResearchPage.jsx`, `WorkflowsPage.jsx`)**: Authenticated research history/provenance inspection and workflow creation, execution, history, and version rollback.
 
+## Phase 9.1: Evaluation Framework
+
+- **Modular Evaluation Subsystem (`app/evaluation/`)**:
+  - `EvaluationDatasetService`: Manages versioned synthetic evaluation datasets (`evaluation_datasets`, `evaluation_cases`) across 7 categories (`task_completion`, `tool_execution`, `memory_retrieval`, `workflow_correctness`, `safety_policy`, `hitl_approval`, `user_isolation`) without using real user conversation data.
+  - `EvaluationEngine`: Executes synthetic cases deterministically in isolation without modifying production strategies, activating learning proposals, or bypassing `SafetyPolicy` / HITL approval.
+  - `EvaluationScorer`: Computes criterion scores, category-level weighted scores, and overall weighted scores while excluding skipped cases from averages (`None` when no valid cases exist).
+  - `EvaluationRunner` & `EvaluationReportService`: Enforce `EVALUATION_MAX_BATCH_SIZE`, prevent overlapping runs for the same `(dataset_id, user_id)`, handle partial failures, and persist `evaluation_runs` / `evaluation_results`.
+- **RBAC-Protected API & UI (`/api/v1/evaluations/*`, `EvaluationPage.jsx`)**:
+  - Restricted to `operator` and `admin` roles with strict user ownership isolation (`is_global` datasets are read-only to non-admins).
+  - Known limitation: Optional LLM-based judging (`EVALUATION_ALLOW_LLM_JUDGE=false`) is disabled by default; Phase 9.1 relies on deterministic checks.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

@@ -17,6 +17,7 @@ Application startup (`app/main.py`) does **not** run `Base.metadata.create_all()
   - `0004_phase6_auth_rbac_isolation`: Adds `users` and `revoked_tokens` tables, nullable `user_id` ownership foreign keys across user-owned tables, and `is_global` flags on `learning_versions` and `consolidated_knowledge`.
   - `0005_phase6_approvals_audit`: Adds `tool_approvals` and `audit_logs` tables with foreign keys, `argument_hash` / `idempotency_key` indexes, and `JSONB` metadata.
   - `0006_phase8_2_research_workflows`: Adds `research_records`, `workflows`, `workflow_versions`, and `workflow_executions` tables with user ownership foreign keys, indexes, and `JSONB` columns.
+  - `0007_phase9_1_evaluation_framework`: Adds `evaluation_datasets`, `evaluation_cases`, `evaluation_runs`, and `evaluation_results` tables with user ownership foreign keys, indexes, and `JSONB` columns.
 
 ### Legacy Single-User Data Adoption (Phase 6.1)
 

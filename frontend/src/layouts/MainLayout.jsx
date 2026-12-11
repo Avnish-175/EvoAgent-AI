@@ -10,6 +10,7 @@ const NAV_ITEMS = [
   { to: "/workspace", label: "Workspace & Tools" },
   { to: "/research", label: "Research" },
   { to: "/workflows", label: "Workflows" },
+  { to: "/evaluations", label: "Evaluations" },
   { to: "/memory", label: "Memory Management" },
   { to: "/history", label: "Task History" },
   { to: "/learning", label: "Learning Center" },

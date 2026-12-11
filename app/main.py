@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.dependencies import get_semantic_memory
-from app.api.routes import approvals, auth, health, learning, memory, research, tasks, workflows, workspace
+from app.api.routes import approvals, auth, evaluations, health, learning, memory, research, tasks, workflows, workspace
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.learning.scheduler import SchedulerRunner
@@ -81,3 +81,4 @@ app.include_router(approvals.router, prefix=settings.api_prefix)
 app.include_router(workspace.router, prefix=settings.api_prefix)
 app.include_router(research.router, prefix=settings.api_prefix)
 app.include_router(workflows.router, prefix=settings.api_prefix)
+app.include_router(evaluations.router, prefix=settings.api_prefix)

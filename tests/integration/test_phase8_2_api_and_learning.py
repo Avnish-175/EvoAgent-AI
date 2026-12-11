@@ -77,7 +77,7 @@ def test_research_and_workflow_api_user_isolation(db_session):
                             "required": True,
                         }
                     ],
-                    "output_mapping": {"answer": "step_1"},
+                    "output_mapping": {"answer": "{{step_1.output}}"},
                     "max_steps": 5,
                     "max_duration_seconds": 30,
                 },
@@ -166,6 +166,7 @@ def test_workflow_learning_requires_repeated_evidence_and_approval(db_session):
             session_id=session.id,
             user_id=user.id,
             goal=failed_task.goal,
+            plan_summary="calculator -> calculator",
             outcome="failed",
             evaluation_json={"success": False, "score": 0.1},
         )

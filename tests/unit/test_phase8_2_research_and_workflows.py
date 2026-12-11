@@ -72,24 +72,20 @@ class _StubSearchProvider(BaseSearchProvider):
 
 
 class _WriteApprovalTool(BaseTool):
-    @property
-    def name(self) -> str:
-        return "workspace_write"
-
-    @property
-    def description(self) -> str:
-        return "Test internal_write tool requiring approval."
-
-    @property
-    def permission(self) -> str:
-        return "internal_write"
-
-    @property
-    def supported_operations(self):
-        return ("write",)
+    name = "workspace_write"
+    description = "Test internal_write tool requiring approval."
+    permission = "internal_write"
+    requires_explicit_approval = True
+    supported_operations = ["write"]
 
     def execute(self, params, user_id=None):
-        return ToolResult(success=True, output={"written": True, "params": params})
+        return ToolResult(
+            tool_name=self.name,
+            tool_version=self.version,
+            permission=self.permission,
+            success=True,
+            output={"written": True, "params": params},
+        )
 
 
 class _ExternalTool(BaseTool):
@@ -239,7 +235,7 @@ def test_workflow_service_lifecycle_versioning_rollback_and_isolation(db_session
                         depends_on=[1],
                     ),
                 ],
-                output_mapping={"final": "step_2"},
+                output_mapping={"final": "{{step_2.output}}"},
             ),
         ),
     )
@@ -264,7 +260,7 @@ def test_workflow_service_lifecycle_versioning_rollback_and_isolation(db_session
                 steps=[
                     WorkflowStepSchema(step_id=1, name="Add", tool_name="calculator", params={"expression": "7 + 3"}),
                 ],
-                output_mapping={"final": "step_1"},
+                output_mapping={"final": "{{step_1.output}}"},
             )
         ),
     )
@@ -335,7 +331,7 @@ def test_executor_short_circuits_failed_required_dependency():
             required=True,
         ),
     ]
-    records = executor.execute_plan(task_id="t1", goal="Test dependency failure", plan=steps, user_id="u1")
+    records = executor.execute_plan(goal="Test dependency failure", plan=steps, user_id="u1")
     assert records[0].success is False
     assert records[1].success is False
     assert records[1].skipped is True
@@ -367,8 +363,12 @@ def test_planner_rejects_cyclic_plan_and_falls_back():
             },
         ]
     )
-    planner = TaskPlanner(llm=cyclic_llm, tool_registry=registry)
-    plan = planner.create_plan(goal="Compute 1+1 and 2+2", max_steps=4)
+    planner = TaskPlanner(llm=cyclic_llm, max_steps=4)
+    plan = planner.create_plan(
+        goal="Compute 1+1 and 2+2",
+        available_tools=registry.describe_tools(),
+        conversation_context=[],
+    )
     # Planner should detect cycle and fall back to safe valid single-step plan
     assert len(plan) == 1
     assert plan[0].depends_on == []

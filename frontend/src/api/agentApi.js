@@ -384,4 +384,47 @@ export const agentApi = {
     });
     return data;
   },
+
+  listEvaluationDatasets: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/evaluations/datasets", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  getEvaluationDataset: async (datasetId) => {
+    const { data } = await apiClient.get(`/evaluations/datasets/${datasetId}`);
+    return data;
+  },
+
+  createEvaluationDataset: async (payload) => {
+    const { data } = await apiClient.post("/evaluations/datasets", payload);
+    return data;
+  },
+
+  startEvaluationRun: async (datasetId, categories = null, maxCases = null) => {
+    const { data } = await apiClient.post("/evaluations/runs", {
+      dataset_id: datasetId,
+      categories,
+      max_cases: maxCases,
+    });
+    return data;
+  },
+
+  listEvaluationRuns: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/evaluations/runs", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  getEvaluationRun: async (runId) => {
+    const { data } = await apiClient.get(`/evaluations/runs/${runId}`);
+    return data;
+  },
+
+  getEvaluationMetrics: async () => {
+    const { data } = await apiClient.get("/evaluations/metrics");
+    return data;
+  },
 };

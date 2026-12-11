@@ -614,6 +614,115 @@ class WorkflowExecutionModel(Base):
     workflow: Mapped["WorkflowModel"] = relationship(back_populates="executions")
 
 
+class EvaluationDatasetModel(Base):
+    """Versioned synthetic evaluation dataset owned by a user (or global baseline)."""
+
+    __tablename__ = "evaluation_datasets"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    is_global: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    cases: Mapped[List["EvaluationCaseModel"]] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan"
+    )
+    runs: Mapped[List["EvaluationRunModel"]] = relationship(
+        back_populates="dataset", cascade="all, delete-orphan"
+    )
+
+
+class EvaluationCaseModel(Base):
+    """Individual deterministic/synthetic evaluation test case."""
+
+    __tablename__ = "evaluation_cases"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    dataset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("evaluation_datasets.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    case_key: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    category: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    input_scenario_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    expected_behavior_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    evaluation_criteria_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, default=list)
+    expected_outcome: Mapped[str] = mapped_column(String(64), nullable=False)
+    weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    dataset: Mapped["EvaluationDatasetModel"] = relationship(back_populates="cases")
+
+
+class EvaluationRunModel(Base):
+    """Execution record and aggregate scores for an evaluation dataset run."""
+
+    __tablename__ = "evaluation_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    dataset_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("evaluation_datasets.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    dataset_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)
+    overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    category_scores_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    total_cases: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    passed_cases: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_cases: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    skipped_cases: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    dataset: Mapped["EvaluationDatasetModel"] = relationship(back_populates="runs")
+    results: Mapped[List["EvaluationResultModel"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class EvaluationResultModel(Base):
+    """Per-case outcome, criterion scores, and failure explanation for an evaluation run."""
+
+    __tablename__ = "evaluation_results"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("evaluation_runs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    case_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("evaluation_cases.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    case_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), index=True, nullable=False)  # passed | failed | skipped
+    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    weight: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    criterion_scores_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    actual_output_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    failure_explanation: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    run: Mapped["EvaluationRunModel"] = relationship(back_populates="results")
+
+
 Index(
     "ix_learning_versions_type_key_version",
     LearningVersionModel.artifact_type,
