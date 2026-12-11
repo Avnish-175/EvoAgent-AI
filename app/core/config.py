@@ -36,10 +36,16 @@ class Settings(BaseSettings):
     auth_secret_key: str = Field(default="change-me-in-production-use-32-plus-bytes")
     auth_token_expire_minutes: int = Field(default=60, ge=5, le=10080)
     auth_cookie_name: str = Field(default="evoagent_access_token")
+    auth_csrf_cookie_name: str = Field(default="evoagent_csrf_token")
     auth_cookie_secure: bool = Field(default=False)
     auth_max_failed_attempts: int = Field(default=5, ge=3, le=20)
     auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
     approval_expiration_minutes: int = Field(default=30, ge=1, le=1440)
+
+    # Initial Admin Bootstrap (used only by `python -m app.core.bootstrap`)
+    initial_admin_email: str = Field(default="")
+    initial_admin_username: str = Field(default="")
+    initial_admin_password: str = Field(default="")
 
     # LLM Provider
     llm_provider: str = Field(default="ollama")

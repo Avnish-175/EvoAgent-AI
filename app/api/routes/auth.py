@@ -1,6 +1,7 @@
 """Authentication, profile, and admin RBAC endpoints."""
 
 from typing import List, Optional
+import secrets
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 
@@ -38,6 +39,16 @@ def _set_auth_cookie(response: Response, token: str, settings: Settings) -> None
         key=settings.auth_cookie_name,
         value=token,
         httponly=True,
+        samesite="lax",
+        secure=settings.auth_cookie_secure,
+        max_age=settings.auth_token_expire_minutes * 60,
+        path="/",
+    )
+    # Readable double-submit CSRF cookie for browser state-changing requests
+    response.set_cookie(
+        key=settings.auth_csrf_cookie_name,
+        value=secrets.token_urlsafe(32),
+        httponly=False,
         samesite="lax",
         secure=settings.auth_cookie_secure,
         max_age=settings.auth_token_expire_minutes * 60,
@@ -115,6 +126,7 @@ def logout(
     if token:
         auth_service.revoke_token(token)
     response.delete_cookie(key=settings.auth_cookie_name, path="/")
+    response.delete_cookie(key=settings.auth_csrf_cookie_name, path="/")
 
 
 @router.get("/me", response_model=UserResponse)
@@ -126,10 +138,14 @@ def get_me(current_user: UserModel = Depends(get_current_user)) -> UserResponse:
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
     payload: PasswordChangeRequest,
+    request: Request,
+    response: Response,
+    settings: Settings = Depends(get_settings),
     current_user: UserModel = Depends(get_current_user),
     auth_service: AuthService = Depends(get_auth_service),
+    authorization: Optional[str] = Header(default=None),
 ) -> None:
-    """Change password for the currently authenticated user."""
+    """Change password and invalidate the current session token."""
     try:
         auth_service.change_password(
             user=current_user,
@@ -138,6 +154,12 @@ def change_password(
         )
     except AuthError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    token = extract_request_token(request, settings, authorization)
+    if token:
+        auth_service.revoke_token(token)
+    response.delete_cookie(key=settings.auth_cookie_name, path="/")
+    response.delete_cookie(key=settings.auth_csrf_cookie_name, path="/")
 
 
 @router.get("/users", response_model=List[UserResponse])

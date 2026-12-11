@@ -55,7 +55,10 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
 2. Ensure PostgreSQL is running and the target database (e.g., `evoagent_db`) exists.
 3. Ensure Ollama is running locally with `qwen2.5:1.5b` pulled (`ollama pull qwen2.5:1.5b`).
 4. Install Python dependencies: `pip install -r requirements.txt`.
-5. Initialize or upgrade the PostgreSQL schema with Alembic: `alembic upgrade head` (see [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md) for adopting an existing database).
-6. Start FastAPI backend: `uvicorn app.main:app --reload --port 8000`.
-7. Install frontend dependencies in `frontend/`: `npm install`.
-8. Start React dev server in `frontend/`: `npm run dev`.
+5. Initialize or upgrade the PostgreSQL schema with Alembic: `alembic upgrade head` (see [docs/DATABASE_MIGRATIONS.md](docs/DATABASE_MIGRATIONS.md) for adopting an existing database and backup/recovery steps).
+6. (Optional) Bootstrap the initial administrator account safely from environment variables:
+   - Set `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_USERNAME`, and `INITIAL_ADMIN_PASSWORD` in `.env`, then run `python -m app.core.bootstrap`.
+7. Start FastAPI backend: `uvicorn app.main:app --port 8000`.
+8. Verify local health endpoint: `GET http://localhost:8000/api/v1/health`.
+9. Install frontend dependencies in `frontend/`: `npm install`.
+10. Start React dev server in `frontend/`: `npm run dev`.

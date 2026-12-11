@@ -1,10 +1,12 @@
 """FastAPI application entry point for EvoAgent AI."""
 
 from contextlib import asynccontextmanager
+import hmac
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.dependencies import get_semantic_memory
 from app.api.routes import approvals, auth, health, learning, memory, tasks
@@ -45,6 +47,30 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def csrf_protection_middleware(request: Request, call_next):
+    """Enforce double-submit CSRF validation for cookie-authenticated mutations."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        path = request.url.path
+        csrf_exempt = {
+            f"{settings.api_prefix}/auth/login",
+            f"{settings.api_prefix}/auth/register",
+        }
+        has_auth_cookie = bool(request.cookies.get(settings.auth_cookie_name))
+        has_header_auth = bool(
+            request.headers.get("authorization") or request.headers.get("x-api-key")
+        )
+        if path not in csrf_exempt and has_auth_cookie and not has_header_auth:
+            csrf_cookie = request.cookies.get(settings.auth_csrf_cookie_name, "")
+            csrf_header = request.headers.get("x-csrf-token", "")
+            if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+                return JSONResponse(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    content={"detail": "CSRF token missing or invalid."},
+                )
+    return await call_next(request)
 
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(health.router, prefix=settings.api_prefix)

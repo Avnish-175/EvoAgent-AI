@@ -18,6 +18,23 @@ export function setUnauthorizedHandler(handler) {
   unauthorizedHandler = handler;
 }
 
+function getCookie(name) {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+apiClient.interceptors.request.use((config) => {
+  const method = (config.method || "get").toLowerCase();
+  if (["post", "put", "patch", "delete"].includes(method)) {
+    const csrf = getCookie("evoagent_csrf_token");
+    if (csrf && !config.headers["X-CSRF-Token"]) {
+      config.headers["X-CSRF-Token"] = csrf;
+    }
+  }
+  return config;
+});
+
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {

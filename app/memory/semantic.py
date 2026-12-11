@@ -1,6 +1,7 @@
-"""Semantic Memory: ChromaDB-backed vector memory adapter for facts and knowledge."""
+"""Semantic Memory: ChromaDB-backed vector memory with strict user/global isolation."""
 
-from typing import Any, List, Optional
+import os
+from typing import Any, Dict, List, Optional
 
 from app.core.logging import get_logger
 from app.memory.base import BaseMemoryStore, MemoryItem, MemoryQuery
@@ -27,6 +28,7 @@ class SemanticMemoryStore(BaseMemoryStore):
         try:
             import chromadb
 
+            os.makedirs(self._persist_directory, exist_ok=True)
             self._client = chromadb.PersistentClient(path=self._persist_directory)
             self._collection = self._client.get_or_create_collection(
                 name=self._collection_name
@@ -34,6 +36,7 @@ class SemanticMemoryStore(BaseMemoryStore):
             return self._collection
         except Exception as exc:
             logger.warning("ChromaDB unavailable (%s); semantic memory disabled.", exc)
+            self._collection = None
             return None
 
     def store(self, item: MemoryItem) -> str:
@@ -41,8 +44,9 @@ class SemanticMemoryStore(BaseMemoryStore):
         if collection is None:
             raise RuntimeError("ChromaDB semantic memory is not available.")
 
-        metadata = dict(item.metadata)
+        metadata: Dict[str, Any] = dict(item.metadata)
         metadata["memory_type"] = item.memory_type
+        metadata["is_global"] = bool(metadata.get("is_global", False))
         if item.user_id:
             metadata["user_id"] = item.user_id
         if item.session_id:
@@ -62,22 +66,39 @@ class SemanticMemoryStore(BaseMemoryStore):
         if collection is None:
             return []
 
-        where_clauses = []
-        if query.user_id:
-            where_clauses.append({"user_id": query.user_id})
-        if query.session_id:
-            where_clauses.append({"session_id": query.session_id})
-        where_filter = None
-        if len(where_clauses) == 1:
-            where_filter = where_clauses[0]
-        elif len(where_clauses) > 1:
-            where_filter = {"$and": where_clauses}
+        try:
+            total_docs = int(collection.count())
+            if total_docs <= 0:
+                return []
 
-        results = collection.query(
-            query_texts=[query.query_text],
-            n_results=query.top_k,
-            where=where_filter,
-        )
+            # Enforce user-specific vs global isolation: never return another user's private memories
+            if query.user_id:
+                user_scope: Dict[str, Any] = {
+                    "$or": [
+                        {"user_id": query.user_id},
+                        {"is_global": True},
+                    ]
+                }
+            else:
+                user_scope = {"is_global": True}
+
+            if query.session_id:
+                where_filter: Dict[str, Any] = {
+                    "$and": [user_scope, {"session_id": query.session_id}]
+                }
+            else:
+                where_filter = user_scope
+
+            n_results = max(1, min(query.top_k, total_docs))
+            results = collection.query(
+                query_texts=[query.query_text],
+                n_results=n_results,
+                where=where_filter,
+            )
+        except Exception as exc:
+            logger.warning("ChromaDB retrieval failed safely: %s", exc)
+            return []
+
         ids = (results.get("ids") or [[]])[0]
         docs = (results.get("documents") or [[]])[0]
         metas = (results.get("metadatas") or [[]])[0]
@@ -102,16 +123,20 @@ class SemanticMemoryStore(BaseMemoryStore):
         collection = self._ensure_collection()
         if collection is None:
             return 0
-        if session_id:
-            existing = collection.get(where={"session_id": session_id})
-            ids = existing.get("ids") or []
-            if ids:
-                collection.delete(ids=ids)
-            return len(ids)
-        count = collection.count()
-        self._client.delete_collection(self._collection_name)
-        self._collection = None
-        return int(count)
+        try:
+            if session_id:
+                existing = collection.get(where={"session_id": session_id})
+                ids = existing.get("ids") or []
+                if ids:
+                    collection.delete(ids=ids)
+                return len(ids)
+            count = collection.count()
+            self._client.delete_collection(self._collection_name)
+            self._collection = None
+            return int(count)
+        except Exception as exc:
+            logger.warning("ChromaDB clear failed safely: %s", exc)
+            return 0
 
     def health_check(self) -> bool:
         return self._ensure_collection() is not None
@@ -126,9 +151,13 @@ class SemanticMemoryStore(BaseMemoryStore):
                 "persist_directory": self._persist_directory,
                 "document_count": 0,
             }
+        try:
+            doc_count = int(collection.count())
+        except Exception:
+            doc_count = 0
         return {
             "available": True,
             "collection_name": self._collection_name,
             "persist_directory": self._persist_directory,
-            "document_count": int(collection.count()),
+            "document_count": doc_count,
         }
