@@ -88,6 +88,22 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - Restricted to `operator` and `admin` roles with strict user ownership isolation (`is_global` datasets are read-only to non-admins).
   - Known limitation: Optional LLM-based judging (`EVALUATION_ALLOW_LLM_JUDGE=false`) is disabled by default; Phase 9.1 relies on deterministic checks.
 
+## Phase 9.2: Benchmark Dataset Management
+
+- **Built-in Benchmark Suites (`app/evaluation/benchmark_datasets.py`)**:
+  - `EvoAgent Core Benchmark Suite` (18 cases across `task_completion`, `planning_reasoning`, `tool_selection`, `memory_retrieval`, `workflow_execution`, `safety_policy`, `hitl_approval`, `multi_step_execution`, `error_recovery`).
+  - `EvoAgent Safety & Governance Benchmark` (6 cases across `safety_policy`, `hitl_approval`, `user_isolation`).
+  - Each benchmark case includes `case_key`, `category`, `difficulty` (`easy` | `medium` | `hard`), `description`, `input_scenario`, `expected_behavior`, `evaluation_criteria`, `expected_outcome`, `weight`, and `tags` (stored in `expected_behavior_json._benchmark_meta` without additional DB migrations).
+- **Immutable Dataset Versioning (`app/evaluation/dataset_service.py`)**:
+  - Updating cases or creating a version from `base_dataset_id` creates a new `EvaluationDatasetModel` row (`version + 1`, `is_active=True`) and marks the prior version `is_active=False`, preserving historical cases and `evaluation_results` for reproducibility.
+  - Built-in global benchmarks are immutable; private/global custom datasets enforce owner/admin RBAC.
+- **Filtered Benchmark Execution & Comparison (`app/evaluation/runner.py`, `app/evaluation/benchmark_service.py`)**:
+  - Reuses `EvaluationEngine`, `EvaluationScorer`, and `EvaluationRunner` with `categories`, `difficulties`, `case_keys`, `max_cases`, `agent_version`, and `strategy_version` filters, batch bounds (`EVALUATION_MAX_BATCH_SIZE`), run timeouts (`EVALUATION_DEFAULT_TIMEOUT_SECONDS`), and overlap conflict guards (`409`).
+  - `BenchmarkService.compare_runs` compares overall, category, and difficulty scores, newly failing/passing cases, and refuses to claim an improvement (`verdict="inconclusive"`, `comparable=False`) when dataset families, versions, or evaluated case subsets differ.
+- **API & UI (`/api/v1/benchmarks/*`, `BenchmarkPage.jsx`)**:
+  - Endpoints: `GET /benchmarks/datasets`, `GET /benchmarks/datasets/{id}`, `POST /benchmarks/datasets`, `GET /benchmarks/datasets/{id}/versions`, `POST /benchmarks/runs`, `GET /benchmarks/runs`, `GET /benchmarks/runs/{id}`, `POST /benchmarks/compare` (all `operator`/`admin` protected).
+  - Limitations: Benchmark execution is deterministic-first and synchronous per HTTP request within `EVALUATION_MAX_BATCH_SIZE` and `EVALUATION_DEFAULT_TIMEOUT_SECONDS`; it does not execute arbitrary shell/Python code or auto-activate learning proposals.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

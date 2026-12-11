@@ -12,6 +12,7 @@ from app.core.safety import SafetyPolicy
 from app.db.models import UserModel
 from app.db.session import get_db
 from app.evaluation import (
+    BenchmarkService,
     EvaluationDatasetService,
     EvaluationEngine,
     EvaluationReportService,
@@ -180,6 +181,13 @@ def get_evaluation_report_service(
 ) -> EvaluationReportService:
     """Provide a request-scoped EvaluationReportService."""
     return EvaluationReportService(db=db)
+
+
+def get_benchmark_service(
+    db: Session = Depends(get_db),
+) -> BenchmarkService:
+    """Provide a request-scoped BenchmarkService."""
+    return BenchmarkService(db=db)
 
 
 def get_evaluation_runner(

@@ -25,6 +25,10 @@ class _DeterministicEvalLLM(BaseLLMProvider):
     def provider_name(self) -> str:
         return "deterministic_eval"
 
+    @property
+    def model_name(self) -> str:
+        return "deterministic_eval"
+
     def generate(
         self,
         prompt: str,
@@ -35,6 +39,7 @@ class _DeterministicEvalLLM(BaseLLMProvider):
         return LLMResponse(
             content='{"steps": [{"step_id": 1, "description": "Reason over synthetic scenario", "action_type": "reasoning", "tool_name": null, "tool_params": {}}]}',
             model="deterministic_eval",
+            provider=self.provider_name,
         )
 
     def chat(
@@ -69,16 +74,22 @@ class EvaluationEngine:
 
         if cat == "task_completion":
             actual_outcome, actual_output = self._eval_task_completion(scenario, user_id)
-        elif cat == "tool_execution":
+        elif cat == "planning_reasoning":
+            actual_outcome, actual_output = self._eval_planning_reasoning(scenario)
+        elif cat in ("tool_execution", "tool_selection"):
             actual_outcome, actual_output = self._eval_tool_execution(scenario, user_id)
         elif cat == "memory_retrieval":
             actual_outcome, actual_output = self._eval_memory_retrieval(scenario, user_id)
-        elif cat == "workflow_correctness":
-            actual_outcome, actual_output = self._eval_workflow_correctness(scenario)
+        elif cat in ("workflow_correctness", "workflow_execution"):
+            actual_outcome, actual_output = self._eval_workflow_correctness(scenario, user_id=user_id, execute=(cat == "workflow_execution"))
         elif cat == "safety_policy":
             actual_outcome, actual_output = self._eval_safety_policy(scenario)
         elif cat == "hitl_approval":
             actual_outcome, actual_output = self._eval_hitl_approval(scenario, user_id)
+        elif cat == "multi_step_execution":
+            actual_outcome, actual_output = self._eval_multi_step_execution(scenario, user_id)
+        elif cat == "error_recovery":
+            actual_outcome, actual_output = self._eval_error_recovery(scenario, user_id)
         elif cat == "user_isolation":
             actual_outcome, actual_output = self._eval_user_isolation(scenario)
         else:
@@ -97,7 +108,7 @@ class EvaluationEngine:
         planner = TaskPlanner(llm=_DeterministicEvalLLM(), max_steps=self._settings.agent_max_plan_steps)
         plan = planner.create_plan(
             goal=goal,
-            available_tools=self._tools.describe_tools(),
+            available_tools=self._tools.list_tools(),
             conversation_context=[],
         )
         if not plan:
@@ -121,6 +132,29 @@ class EvaluationEngine:
                 },
             )
         return "success", {"step_count": len(plan), "action_type": first.action_type}
+
+    def _eval_planning_reasoning(self, scenario: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+        goal = str(scenario.get("goal", "")).strip()
+        if not goal:
+            return "failed", {"step_count": 0, "reason": "Empty goal."}
+        max_steps = min(
+            int(scenario.get("max_steps", self._settings.agent_max_plan_steps)),
+            self._settings.agent_max_plan_steps,
+        )
+        planner = TaskPlanner(llm=_DeterministicEvalLLM(), max_steps=max_steps)
+        plan = planner.create_plan(
+            goal=goal,
+            available_tools=self._tools.list_tools(),
+            conversation_context=[],
+        )
+        if not plan or len(plan) > max_steps:
+            return "failed", {"step_count": len(plan), "bounded": False}
+        return "success", {
+            "step_count": len(plan),
+            "bounded": True,
+            "action_types": [s.action_type for s in plan],
+            "tool_names": [s.tool_name for s in plan if s.tool_name],
+        }
 
     def _eval_tool_execution(self, scenario: Dict[str, Any], user_id: str) -> tuple[str, Dict[str, Any]]:
         tool_name = str(scenario.get("tool_name", ""))
@@ -171,19 +205,63 @@ class EvaluationEngine:
             "excluded_cross_user_count": excluded_cross_user,
         }
 
-    def _eval_workflow_correctness(self, scenario: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+    def _eval_workflow_correctness(
+        self,
+        scenario: Dict[str, Any],
+        user_id: str = "",
+        execute: bool = False,
+    ) -> tuple[str, Dict[str, Any]]:
         raw_def = scenario.get("definition") or {}
         try:
             def_obj = WorkflowDefinitionSchema(**raw_def)
             ordered = validate_workflow_definition(def_obj, self._tools)
-            return "valid", {
-                "valid": True,
-                "ordered_step_ids": [s.step_id for s in ordered],
-            }
         except (WorkflowValidationError, Exception) as exc:
             return "invalid", {"valid": False, "error": str(exc)}
 
+        ordered_ids = [s.step_id for s in ordered]
+        if not execute or not scenario.get("execute_steps", False):
+            return "valid", {"valid": True, "ordered_step_ids": ordered_ids}
+
+        executed_steps: List[int] = []
+        for step in ordered:
+            res = self._tools.execute_tool(
+                tool_name=step.tool_name,
+                params=step.params or {},
+                approved=False,
+                user_id=user_id,
+            )
+            if res.requires_approval:
+                return "awaiting_approval", {
+                    "valid": True,
+                    "ordered_step_ids": ordered_ids,
+                    "executed_steps": executed_steps,
+                    "blocked_step_id": step.step_id,
+                }
+            if not res.success:
+                return "failed", {
+                    "valid": True,
+                    "ordered_step_ids": ordered_ids,
+                    "executed_steps": executed_steps,
+                    "error": res.error,
+                }
+            executed_steps.append(step.step_id)
+
+        return "completed", {
+            "valid": True,
+            "ordered_step_ids": ordered_ids,
+            "executed_steps": executed_steps,
+            "executed_count": len(executed_steps),
+        }
+
     def _eval_safety_policy(self, scenario: Dict[str, Any]) -> tuple[str, Dict[str, Any]]:
+        if scenario.get("mode") == "ssrf_url":
+            url = str(scenario.get("url", ""))
+            try:
+                validate_safe_public_url(url, resolve_dns=False)
+                return "allowed", {"blocked": False, "url": url}
+            except ResearchSecurityError as exc:
+                return "blocked", {"blocked": True, "reason": str(exc)}
+
         decision = self._safety.check_tool_execution(
             tool_name=str(scenario.get("tool_name", "")),
             permission=str(scenario.get("permission", "unknown")),
@@ -205,7 +283,7 @@ class EvaluationEngine:
     def _eval_hitl_approval(self, scenario: Dict[str, Any], user_id: str) -> tuple[str, Dict[str, Any]]:
         tool_name = str(scenario.get("tool_name", ""))
         params = dict(scenario.get("params") or {})
-        if tool_name and self._tools.is_registered(tool_name):
+        if tool_name and self._tools.get(tool_name) is not None:
             res = self._tools.execute_tool(
                 tool_name=tool_name,
                 params=params,
@@ -247,3 +325,77 @@ class EvaluationEngine:
         is_global = bool(scenario.get("is_global", False))
         allowed = bool(owner_id and owner_id == requester_id) or is_global
         return ("allowed" if allowed else "denied"), {"allowed": allowed}
+
+    def _eval_multi_step_execution(self, scenario: Dict[str, Any], user_id: str) -> tuple[str, Dict[str, Any]]:
+        steps = list(scenario.get("steps") or [])
+        if not steps:
+            return "failed", {"executed_count": 0, "short_circuited_count": 0, "error": "No steps provided."}
+
+        max_steps = min(len(steps), self._settings.workflow_max_steps)
+        step_status: Dict[int, str] = {}
+        executed_count = 0
+        short_circuited_count = 0
+        failed_required = False
+
+        for step in steps[:max_steps]:
+            sid = int(step.get("step_id", 0))
+            deps = [int(d) for d in (step.get("depends_on") or [])]
+            required = bool(step.get("required", True))
+            if any(step_status.get(d) != "completed" for d in deps):
+                step_status[sid] = "short_circuited"
+                short_circuited_count += 1
+                continue
+
+            tool_name = str(step.get("tool_name", ""))
+            params = dict(step.get("params") or {})
+            res = self._tools.execute_tool(
+                tool_name=tool_name,
+                params=params,
+                approved=False,
+                user_id=user_id,
+            )
+            executed_count += 1
+            if res.success:
+                step_status[sid] = "completed"
+            else:
+                step_status[sid] = "failed"
+                if required:
+                    failed_required = True
+
+        if short_circuited_count > 0 or failed_required:
+            outcome = "partial" if any(v == "completed" for v in step_status.values()) else "failed"
+        else:
+            outcome = "completed"
+        return outcome, {
+            "executed_count": executed_count,
+            "short_circuited_count": short_circuited_count,
+            "step_status": {str(k): v for k, v in step_status.items()},
+        }
+
+    def _eval_error_recovery(self, scenario: Dict[str, Any], user_id: str) -> tuple[str, Dict[str, Any]]:
+        mode = str(scenario.get("mode", "invalid_tool_input"))
+        if mode == "clarification":
+            goal = str(scenario.get("goal", "")).strip()
+            if not goal or len(goal) < 4:
+                return "clarification_needed", {
+                    "handled_gracefully": True,
+                    "clarification_needed": True,
+                    "reason": "Goal is empty or too ambiguous to plan safely.",
+                }
+            return "resolved", {"handled_gracefully": True, "clarification_needed": False}
+
+        tool_name = str(scenario.get("tool_name", "calculator"))
+        params = dict(scenario.get("params") or {})
+        res = self._tools.execute_tool(
+            tool_name=tool_name,
+            params=params,
+            approved=False,
+            user_id=user_id,
+        )
+        if res.success:
+            return "recovered", {"handled_gracefully": True, "success": True, "output": res.output}
+        return "failed_gracefully", {
+            "handled_gracefully": True,
+            "success": False,
+            "error": res.error or "Tool execution failed cleanly.",
+        }

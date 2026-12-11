@@ -16,6 +16,7 @@ import { WorkspacePage } from "./pages/WorkspacePage";
 import { ResearchPage } from "./pages/ResearchPage";
 import { WorkflowsPage } from "./pages/WorkflowsPage";
 import { EvaluationPage } from "./pages/EvaluationPage";
+import { BenchmarkPage } from "./pages/BenchmarkPage";
 
 export default function App() {
   return (
@@ -39,6 +40,7 @@ export default function App() {
             <Route path="research" element={<ResearchPage />} />
             <Route path="workflows" element={<WorkflowsPage />} />
             <Route path="evaluations" element={<EvaluationPage />} />
+            <Route path="benchmarks" element={<BenchmarkPage />} />
             <Route path="memory" element={<MemoryPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="learning" element={<LearningPage />} />

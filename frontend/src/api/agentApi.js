@@ -427,4 +427,67 @@ export const agentApi = {
     const { data } = await apiClient.get("/evaluations/metrics");
     return data;
   },
+
+  listBenchmarkDatasets: async ({ datasetType = null, includeInactive = false, limit = 50, offset = 0 } = {}) => {
+    const params = { include_inactive: includeInactive, limit, offset };
+    if (datasetType) params.dataset_type = datasetType;
+    const { data } = await apiClient.get("/benchmarks/datasets", { params });
+    return data;
+  },
+
+  getBenchmarkDataset: async (datasetId) => {
+    const { data } = await apiClient.get(`/benchmarks/datasets/${datasetId}`);
+    return data;
+  },
+
+  createBenchmarkDataset: async (payload) => {
+    const { data } = await apiClient.post("/benchmarks/datasets", payload);
+    return data;
+  },
+
+  listBenchmarkDatasetVersions: async (datasetId) => {
+    const { data } = await apiClient.get(`/benchmarks/datasets/${datasetId}/versions`);
+    return data;
+  },
+
+  startBenchmarkRun: async ({
+    datasetId,
+    categories = null,
+    difficulties = null,
+    caseKeys = null,
+    maxCases = null,
+    agentVersion = null,
+    strategyVersion = null,
+  }) => {
+    const { data } = await apiClient.post("/benchmarks/runs", {
+      dataset_id: datasetId,
+      categories,
+      difficulties,
+      case_keys: caseKeys,
+      max_cases: maxCases,
+      agent_version: agentVersion || null,
+      strategy_version: strategyVersion || null,
+    });
+    return data;
+  },
+
+  listBenchmarkRuns: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/benchmarks/runs", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  getBenchmarkRun: async (runId) => {
+    const { data } = await apiClient.get(`/benchmarks/runs/${runId}`);
+    return data;
+  },
+
+  compareBenchmarkRuns: async (baselineRunId, candidateRunId) => {
+    const { data } = await apiClient.post("/benchmarks/compare", {
+      baseline_run_id: baselineRunId,
+      candidate_run_id: candidateRunId,
+    });
+    return data;
+  },
 };

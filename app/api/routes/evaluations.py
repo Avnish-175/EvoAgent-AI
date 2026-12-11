@@ -10,7 +10,7 @@ from app.api.dependencies import (
     get_evaluation_runner,
     require_operator,
 )
-from app.db.models import EvaluationDatasetModel, EvaluationRunModel, UserModel
+from app.db.models import EvaluationCaseModel, EvaluationDatasetModel, EvaluationRunModel, UserModel
 from app.evaluation import (
     EvaluationAccessDeniedError,
     EvaluationConflictError,
@@ -20,6 +20,9 @@ from app.evaluation import (
     EvaluationRunNotFoundError,
     EvaluationRunner,
     EvaluationValidationError,
+    extract_case_meta,
+    extract_run_meta,
+    is_builtin_dataset,
 )
 from app.schemas.evaluation import (
     EvaluationCaseResponse,
@@ -35,7 +38,31 @@ from app.schemas.evaluation import (
 router = APIRouter(prefix="/evaluations", tags=["evaluations"])
 
 
+def _to_case_response(c: EvaluationCaseModel) -> EvaluationCaseResponse:
+    difficulty, tags = extract_case_meta(c)
+    return EvaluationCaseResponse(
+        id=c.id,
+        dataset_id=c.dataset_id,
+        case_key=c.case_key,
+        category=c.category,
+        difficulty=difficulty,
+        description=c.description,
+        input_scenario_json=c.input_scenario_json,
+        expected_behavior_json=c.expected_behavior_json,
+        evaluation_criteria_json=c.evaluation_criteria_json,
+        expected_outcome=c.expected_outcome,
+        weight=c.weight,
+        tags=tags,
+        enabled=c.enabled,
+        created_at=c.created_at,
+        updated_at=c.updated_at,
+    )
+
+
 def _to_dataset_response(ds: EvaluationDatasetModel, cases=None) -> EvaluationDatasetResponse:
+    case_list = cases if cases is not None else (ds.cases or [])
+    categories = sorted({c.category for c in case_list})
+    difficulties = sorted({extract_case_meta(c)[0] for c in case_list})
     return EvaluationDatasetResponse(
         id=ds.id,
         user_id=ds.user_id,
@@ -44,30 +71,64 @@ def _to_dataset_response(ds: EvaluationDatasetModel, cases=None) -> EvaluationDa
         version=ds.version,
         is_active=ds.is_active,
         is_global=ds.is_global,
-        case_count=len(cases) if cases is not None else len(ds.cases or []),
+        is_builtin=is_builtin_dataset(ds),
+        case_count=len(case_list),
+        categories=categories,
+        difficulties=difficulties,
         created_at=ds.created_at,
         updated_at=ds.updated_at,
-        cases=[EvaluationCaseResponse.model_validate(c) for c in cases] if cases is not None else None,
+        cases=[_to_case_response(c) for c in cases] if cases is not None else None,
     )
 
 
 def _to_run_response(run: EvaluationRunModel, results=None) -> EvaluationRunResponse:
+    cat_scores, diff_scores, agent_v, strat_v = extract_run_meta(run)
+    done_count = run.passed_cases + run.failed_cases + run.skipped_cases
+    progress_pct = round((done_count / run.total_cases) * 100.0, 1) if run.total_cases > 0 else 100.0
+    case_diff_map = {}
+    if run.dataset and run.dataset.cases:
+        case_diff_map = {c.id: extract_case_meta(c)[0] for c in run.dataset.cases}
     return EvaluationRunResponse(
         id=run.id,
         dataset_id=run.dataset_id,
+        dataset_name=run.dataset.name if run.dataset else None,
         dataset_version=run.dataset_version,
         user_id=run.user_id,
         status=run.status,
         overall_score=run.overall_score,
-        category_scores_json=run.category_scores_json or {},
+        category_scores_json=cat_scores,
+        difficulty_scores=diff_scores,
         total_cases=run.total_cases,
         passed_cases=run.passed_cases,
         failed_cases=run.failed_cases,
         skipped_cases=run.skipped_cases,
+        progress_pct=progress_pct,
+        agent_version=agent_v,
+        strategy_version=strat_v,
         error_message=run.error_message,
         started_at=run.started_at,
         completed_at=run.completed_at,
-        results=[EvaluationResultResponse.model_validate(r) for r in results] if results is not None else None,
+        results=[
+            EvaluationResultResponse(
+                id=r.id,
+                run_id=r.run_id,
+                case_id=r.case_id,
+                case_key=r.case_key,
+                category=r.category,
+                difficulty=case_diff_map.get(r.case_id, "medium"),
+                status=r.status,
+                score=r.score,
+                weight=r.weight,
+                criterion_scores_json=r.criterion_scores_json,
+                actual_output_json=r.actual_output_json,
+                failure_explanation=r.failure_explanation,
+                duration_ms=r.duration_ms,
+                created_at=r.created_at,
+            )
+            for r in results
+        ]
+        if results is not None
+        else None,
     )
 
 
@@ -155,7 +216,11 @@ def start_evaluation_run(
             dataset_id=payload.dataset_id,
             user_id=current_user.id,
             categories=list(payload.categories) if payload.categories else None,
+            difficulties=list(payload.difficulties) if payload.difficulties else None,
+            case_keys=list(payload.case_keys) if payload.case_keys else None,
             max_cases=payload.max_cases,
+            agent_version=payload.agent_version,
+            strategy_version=payload.strategy_version,
         )
     except EvaluationDatasetNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
