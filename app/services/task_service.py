@@ -24,6 +24,7 @@ from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
 from app.schemas.feedback import FeedbackCreateRequest
+from app.services.learning_service import LearningService
 from app.tools.registry import ToolRegistry
 
 logger = get_logger(__name__)
@@ -45,6 +46,7 @@ class TaskService:
         semantic_memory: SemanticMemoryStore,
         episodic_memory: PostgresEpisodicMemory,
         procedural_memory: PostgresProceduralMemory,
+        learning_service: Optional[LearningService] = None,
     ) -> None:
         self._db = db
         self._settings = settings
@@ -53,6 +55,7 @@ class TaskService:
         self._semantic_memory = semantic_memory
         self._episodic_memory = episodic_memory
         self._procedural_memory = procedural_memory
+        self._learning_service = learning_service or LearningService(db=db)
 
     def get_or_create_session(self, session_id: Optional[str] = None) -> SessionModel:
         if session_id:
@@ -158,11 +161,18 @@ class TaskService:
         except Exception as exc:
             logger.warning("Procedural memory retrieval failed: %s", exc)
 
+        strategy_guidance: List[str] = []
+        try:
+            strategy_guidance = self._learning_service.get_active_strategy_guidance()
+        except Exception as exc:
+            logger.warning("Strategy guidance retrieval failed: %s", exc)
+
         context = {
             "episodic": episodic_snippets,
             "semantic": semantic_snippets,
             "semantic_available": semantic_available,
             "procedural": procedural_entries,
+            "strategy_guidance": strategy_guidance,
         }
         return context, reused_keys
 
@@ -313,6 +323,13 @@ class TaskService:
 
             # Persist post-execution episodic, procedural, and semantic updates
             self._persist_post_execution_memory(task, reused_keys)
+
+            # Run optional, idempotent learning cycle (never blocks task execution)
+            try:
+                self._learning_service.run_learning_cycle(task_id=task.id)
+            except Exception as learn_exc:
+                logger.warning("Post-task learning cycle failed for %s: %s", task.id, learn_exc)
+
             return task
 
         except Exception as exc:
@@ -387,4 +404,15 @@ class TaskService:
         if payload.comment:
             summary += f": {payload.comment[:200]}"
         self._episodic_memory.update_feedback_summary(task_id=task_id, feedback_summary=summary)
+
+        # Trigger idempotent learning cycle for this feedback event
+        try:
+            self._learning_service.run_learning_cycle(
+                task_id=task_id, feedback_id=feedback.id
+            )
+        except Exception as learn_exc:
+            logger.warning(
+                "Post-feedback learning cycle failed for task %s: %s", task_id, learn_exc
+            )
+
         return feedback

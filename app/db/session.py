@@ -29,7 +29,10 @@ SessionLocal = sessionmaker(
 
 
 def init_db() -> None:
-    """Create database tables if they do not exist."""
+    """Explicit helper for creating tables in isolated local/test contexts.
+
+    Production and standard development schemas are managed via Alembic migrations.
+    """
     # Import models so metadata is registered before create_all
     from app.db import models  # noqa: F401
 

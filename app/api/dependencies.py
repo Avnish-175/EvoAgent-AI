@@ -11,6 +11,7 @@ from app.memory.episodic import PostgresEpisodicMemory
 from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
+from app.services.learning_service import LearningService
 from app.services.task_service import TaskService
 from app.tools.registry import ToolRegistry, build_default_tool_registry
 
@@ -47,6 +48,11 @@ def get_procedural_memory(db: Session = Depends(get_db)) -> PostgresProceduralMe
     return PostgresProceduralMemory(db=db)
 
 
+def get_learning_service(db: Session = Depends(get_db)) -> LearningService:
+    """Provide a request-scoped LearningService."""
+    return LearningService(db=db)
+
+
 def get_task_service(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -55,6 +61,7 @@ def get_task_service(
     semantic_memory: SemanticMemoryStore = Depends(get_semantic_memory),
     episodic_memory: PostgresEpisodicMemory = Depends(get_episodic_memory),
     procedural_memory: PostgresProceduralMemory = Depends(get_procedural_memory),
+    learning_service: LearningService = Depends(get_learning_service),
 ) -> TaskService:
     """Provide a request-scoped TaskService."""
     return TaskService(
@@ -65,4 +72,5 @@ def get_task_service(
         semantic_memory=semantic_memory,
         episodic_memory=episodic_memory,
         procedural_memory=procedural_memory,
+        learning_service=learning_service,
     )

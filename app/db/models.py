@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for tasks, sessions, execution logs, feedback, and versioned learning."""
+"""SQLAlchemy 2.0 ORM models for PostgreSQL (sessions, tasks, memory, feedback, and learning)."""
 
 import uuid
 from datetime import datetime, timezone
@@ -13,7 +13,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -38,49 +37,6 @@ class SessionModel(Base):
     title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class EpisodicMemoryModel(Base):
-    """Persistent episodic memory record linked 1-to-1 with a task."""
-
-    __tablename__ = "episodic_memories"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    task_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("tasks.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
-    session_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("agent_sessions.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    plan_summary: Mapped[str] = mapped_column(Text, nullable=False)
-    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    final_response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    evaluation_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    reflection_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    feedback_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
-    )
-
-    task: Mapped["TaskModel"] = relationship(back_populates="episode")
-    session: Mapped["SessionModel"] = relationship(back_populates="episodes")
-
-
-Index(
-    "ix_learning_versions_type_key_version",
-    LearningVersionModel.artifact_type,
-    LearningVersionModel.artifact_key,
-    LearningVersionModel.version,
-)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -110,49 +66,6 @@ class ConversationMessageModel(Base):
     task_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
-
-class EpisodicMemoryModel(Base):
-    """Persistent episodic memory record linked 1-to-1 with a task."""
-
-    __tablename__ = "episodic_memories"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    task_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("tasks.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
-    session_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("agent_sessions.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    plan_summary: Mapped[str] = mapped_column(Text, nullable=False)
-    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    final_response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    evaluation_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    reflection_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    feedback_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
-    )
-
-    task: Mapped["TaskModel"] = relationship(back_populates="episode")
-    session: Mapped["SessionModel"] = relationship(back_populates="episodes")
-
-
-Index(
-    "ix_learning_versions_type_key_version",
-    LearningVersionModel.artifact_type,
-    LearningVersionModel.artifact_key,
-    LearningVersionModel.version,
-)
-
     session: Mapped["SessionModel"] = relationship(back_populates="messages")
 
 
@@ -176,49 +89,6 @@ class TaskModel(Base):
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     model_used: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class EpisodicMemoryModel(Base):
-    """Persistent episodic memory record linked 1-to-1 with a task."""
-
-    __tablename__ = "episodic_memories"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    task_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("tasks.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
-    session_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("agent_sessions.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    plan_summary: Mapped[str] = mapped_column(Text, nullable=False)
-    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    final_response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    evaluation_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    reflection_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    feedback_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
-    )
-
-    task: Mapped["TaskModel"] = relationship(back_populates="episode")
-    session: Mapped["SessionModel"] = relationship(back_populates="episodes")
-
-
-Index(
-    "ix_learning_versions_type_key_version",
-    LearningVersionModel.artifact_type,
-    LearningVersionModel.artifact_key,
-    LearningVersionModel.version,
-)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -254,54 +124,11 @@ class ExecutionLogModel(Base):
     details_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
-
-class EpisodicMemoryModel(Base):
-    """Persistent episodic memory record linked 1-to-1 with a task."""
-
-    __tablename__ = "episodic_memories"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    task_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("tasks.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
-    session_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("agent_sessions.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    plan_summary: Mapped[str] = mapped_column(Text, nullable=False)
-    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    final_response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    evaluation_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    reflection_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    feedback_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
-    )
-
-    task: Mapped["TaskModel"] = relationship(back_populates="episode")
-    session: Mapped["SessionModel"] = relationship(back_populates="episodes")
-
-
-Index(
-    "ix_learning_versions_type_key_version",
-    LearningVersionModel.artifact_type,
-    LearningVersionModel.artifact_key,
-    LearningVersionModel.version,
-)
-
     task: Mapped["TaskModel"] = relationship(back_populates="execution_logs")
 
 
 class FeedbackModel(Base):
-    """User feedback on task execution for future learning phases."""
+    """User feedback on task execution for learning phases."""
 
     __tablename__ = "task_feedback"
 
@@ -315,6 +142,8 @@ class FeedbackModel(Base):
     correction: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
+    task: Mapped["TaskModel"] = relationship(back_populates="feedback_items")
+
 
 class EpisodicMemoryModel(Base):
     """Persistent episodic memory record linked 1-to-1 with a task."""
@@ -351,68 +180,82 @@ class EpisodicMemoryModel(Base):
     session: Mapped["SessionModel"] = relationship(back_populates="episodes")
 
 
-Index(
-    "ix_learning_versions_type_key_version",
-    LearningVersionModel.artifact_type,
-    LearningVersionModel.artifact_key,
-    LearningVersionModel.version,
-)
-
-    task: Mapped["TaskModel"] = relationship(back_populates="feedback_items")
-
-
 class LearningVersionModel(Base):
-    """Versioned and reversible learning state (skills, strategies, prompts) for Phase 2+."""
+    """Versioned and reversible learning state (procedures, skills, strategies)."""
 
     __tablename__ = "learning_versions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
     artifact_type: Mapped[str] = mapped_column(
         String(64), nullable=False, index=True
-    )  # skill | strategy | procedural_rule
+    )  # procedure | skill | strategy | procedural_rule
     artifact_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     parent_version_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    proposal_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
     payload_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
     confidence_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    approved_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     rollback_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class EpisodicMemoryModel(Base):
-    """Persistent episodic memory record linked 1-to-1 with a task."""
-
-    __tablename__ = "episodic_memories"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
-    task_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("tasks.id", ondelete="CASCADE"),
-        unique=True,
-        index=True,
-        nullable=False,
-    )
-    session_id: Mapped[str] = mapped_column(
-        String(36),
-        ForeignKey("agent_sessions.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
-    )
-    goal: Mapped[str] = mapped_column(Text, nullable=False)
-    plan_summary: Mapped[str] = mapped_column(Text, nullable=False)
-    outcome: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
-    final_response_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    evaluation_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    reflection_json: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
-    feedback_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
 
-    task: Mapped["TaskModel"] = relationship(back_populates="episode")
-    session: Mapped["SessionModel"] = relationship(back_populates="episodes")
+
+class LearningProposalModel(Base):
+    """Pending, approved, rejected, activated, or rolled-back learning proposals."""
+
+    __tablename__ = "learning_proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    artifact_type: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True
+    )  # skill | strategy
+    artifact_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    proposed_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    parent_version_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(32), default="pending", index=True
+    )  # pending | approved | rejected | activated | rolled_back
+    confidence_score: Mapped[float] = mapped_column(Float, default=0.5)
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    supporting_episode_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    evidence_summary_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    payload_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    source_task_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    source_feedback_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    reviewed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    review_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    activated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rollback_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    learning_version_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class LearningRunModel(Base):
+    """Idempotency ledger preventing duplicate learning runs for the same task/feedback."""
+
+    __tablename__ = "learning_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    idempotency_key: Mapped[str] = mapped_column(
+        String(128), unique=True, index=True, nullable=False
+    )
+    task_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    feedback_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    outcome_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 Index(

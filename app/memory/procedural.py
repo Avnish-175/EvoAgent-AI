@@ -177,7 +177,7 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         active_rows = (
             self._db.query(LearningVersionModel)
             .filter(
-                LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                LearningVersionModel.artifact_type.in_([ARTIFACT_TYPE_PROCEDURE, "skill"]),
                 LearningVersionModel.is_active.is_(True),
             )
             .all()

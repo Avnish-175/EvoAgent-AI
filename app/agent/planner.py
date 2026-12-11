@@ -139,4 +139,11 @@ class TaskPlanner:
                 )
             sections.append("Approved Procedures:\n" + "\n".join(proc_lines))
 
+        strategy_guidance = memory_context.get("strategy_guidance") or []
+        if strategy_guidance:
+            sections.append(
+                "Approved Strategy Guidance:\n"
+                + "\n".join(f"- {g}" for g in strategy_guidance)
+            )
+
         return "\n".join(sections) if sections else "None"

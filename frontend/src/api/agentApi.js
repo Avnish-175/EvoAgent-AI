@@ -112,4 +112,56 @@ export const agentApi = {
     const { data } = await apiClient.get("/learning/overview");
     return data;
   },
+
+  listLearningProposals: async ({ status, artifactType, limit = 50 } = {}) => {
+    const params = { limit };
+    if (status) params.status = status;
+    if (artifactType) params.artifact_type = artifactType;
+    const { data } = await apiClient.get("/learning/proposals", { params });
+    return data;
+  },
+
+  approveProposal: async (proposalId, { reviewedBy = "operator", notes } = {}) => {
+    const { data } = await apiClient.post(
+      `/learning/proposals/${proposalId}/approve`,
+      { reviewed_by: reviewedBy, notes: notes || null }
+    );
+    return data;
+  },
+
+  rejectProposal: async (proposalId, { reviewedBy = "operator", notes } = {}) => {
+    const { data } = await apiClient.post(
+      `/learning/proposals/${proposalId}/reject`,
+      { reviewed_by: reviewedBy, notes: notes || null }
+    );
+    return data;
+  },
+
+  activateProposal: async (proposalId, { activatedBy = "operator" } = {}) => {
+    const { data } = await apiClient.post(
+      `/learning/proposals/${proposalId}/activate`,
+      { activated_by: activatedBy }
+    );
+    return data;
+  },
+
+  listLearningVersions: async ({ artifactType, limit = 50 } = {}) => {
+    const params = { limit };
+    if (artifactType) params.artifact_type = artifactType;
+    const { data } = await apiClient.get("/learning/versions", { params });
+    return data;
+  },
+
+  rollbackLearningVersion: async (versionId, reason = "Manual rollback from Learning Center") => {
+    const { data } = await apiClient.post(
+      `/learning/versions/${versionId}/rollback`,
+      { reason }
+    );
+    return data;
+  },
+
+  getStrategyMetrics: async () => {
+    const { data } = await apiClient.get("/learning/strategies");
+    return data;
+  },
 };
