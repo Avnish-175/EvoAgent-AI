@@ -13,6 +13,7 @@ Application startup (`app/main.py`) does **not** run `Base.metadata.create_all()
 - `alembic/versions/`:
   - `0001_baseline_schema`: Non-destructively creates Phase 1.5 / Phase 2 tables (`agent_sessions`, `conversation_messages`, `tasks`, `execution_logs`, `task_feedback`, `episodic_memories`, `learning_versions`) if missing.
   - `0002_phase3_learning_schema`: Safely adds Phase 3 columns (`proposal_id`, `status`, `approved_by`, `approved_at`, `activated_at`, `updated_at`) to `learning_versions` and creates `learning_proposals` and `learning_runs` if missing.
+  - `0003_phase5_scheduled_learning`: Adds Phase 5 tables (`scheduled_jobs`, `background_jobs`, `consolidated_knowledge`, `strategy_snapshots`) and indexes if missing.
 
 All migrations follow a **non-destructive** policy: `downgrade()` functions do not drop tables or columns or delete user data.
 

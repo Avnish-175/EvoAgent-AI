@@ -2,6 +2,7 @@
 
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import desc
@@ -11,6 +12,7 @@ from app.core.logging import get_logger
 from app.db.models import (
     LearningProposalModel,
     LearningVersionModel,
+    StrategySnapshotModel,
     TaskModel,
 )
 from app.learning.base import LearningArtifactVersion
@@ -247,3 +249,102 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
             self._db.rollback()
             logger.error("Strategy rollback failed for %s: %s", version_id, exc)
             return False
+
+    def analyze_strategy_trends(
+        self, window_days: int = 7, limit: int = 40
+    ) -> List[StrategySnapshotModel]:
+        """Compute strategy metrics over a lookback window, detect trends/degradation, and persist snapshots."""
+        cutoff = datetime.now(timezone.utc) - timedelta(days=window_days)
+        tasks = (
+            self._db.query(TaskModel)
+            .filter(
+                TaskModel.status.in_(["completed", "failed"]),
+                TaskModel.created_at >= cutoff,
+            )
+            .order_by(desc(TaskModel.created_at))
+            .limit(limit)
+            .all()
+        )
+        buckets: Dict[str, List[TaskModel]] = defaultdict(list)
+        for t in tasks:
+            buckets[self._classify_task_strategy(t)].append(t)
+
+        active_versions = (
+            self._db.query(LearningVersionModel)
+            .filter(
+                LearningVersionModel.artifact_type == "strategy",
+                LearningVersionModel.is_active.is_(True),
+            )
+            .all()
+        )
+        version_map = {v.artifact_key: v.version for v in active_versions}
+
+        snapshots: List[StrategySnapshotModel] = []
+        for key, group in buckets.items():
+            total = len(group)
+            succ = sum(
+                1
+                for t in group
+                if t.status == "completed"
+                and bool((t.evaluation_json or {}).get("task_succeeded", False))
+            )
+            fail = total - succ
+            rate = round(succ / total, 4) if total else 0.0
+            confs = [float((t.evaluation_json or {}).get("confidence", 0.5)) for t in group]
+            avg_conf = round(sum(confs) / len(confs), 4) if confs else 0.0
+
+            prev = (
+                self._db.query(StrategySnapshotModel)
+                .filter(StrategySnapshotModel.strategy_key == key)
+                .order_by(desc(StrategySnapshotModel.snapshot_at))
+                .first()
+            )
+
+            degradation = False
+            if total < self._min_evidence:
+                trend = "insufficient_data"
+            elif prev and prev.total_uses >= self._min_evidence:
+                delta = rate - prev.success_rate
+                if delta <= -0.15 or rate < 0.55:
+                    trend = "degrading"
+                    degradation = True
+                elif delta >= 0.1:
+                    trend = "improving"
+                else:
+                    trend = "stable"
+            else:
+                if rate < 0.55:
+                    trend = "degrading"
+                    degradation = True
+                else:
+                    trend = "stable"
+
+            snap = StrategySnapshotModel(
+                strategy_key=key,
+                active_version=version_map.get(key),
+                total_uses=total,
+                successful_uses=succ,
+                failed_uses=fail,
+                success_rate=rate,
+                avg_confidence=avg_conf,
+                trend_direction=trend,
+                degradation_detected=degradation,
+                window_days=window_days,
+            )
+            self._db.add(snap)
+            snapshots.append(snap)
+
+        if snapshots:
+            self._db.commit()
+            for s in snapshots:
+                self._db.refresh(s)
+        return snapshots
+
+    def get_strategy_trends(self, limit: int = 30) -> List[StrategySnapshotModel]:
+        """Return historical strategy performance snapshots."""
+        return (
+            self._db.query(StrategySnapshotModel)
+            .order_by(desc(StrategySnapshotModel.snapshot_at))
+            .limit(limit)
+            .all()
+        )

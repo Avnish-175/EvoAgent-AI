@@ -131,3 +131,26 @@ class PostgresFeedbackProcessor(FeedbackProcessorInterface):
             "negative": sum(1 for r in rows if r.rating <= 2),
             "ambiguous": sum(1 for r in rows if r.rating == 3),
         }
+
+    def detect_repeated_corrections(self, limit: int = 30) -> List[Dict[str, object]]:
+        """Group recurring user corrections across bounded recent feedback."""
+        rows = (
+            self._db.query(FeedbackModel)
+            .filter(FeedbackModel.correction.isnot(None))
+            .order_by(desc(FeedbackModel.created_at))
+            .limit(limit)
+            .all()
+        )
+        grouped: Dict[str, List[str]] = {}
+        for r in rows:
+            text = (r.correction or "").strip()
+            if not text:
+                continue
+            key = text.lower()
+            grouped.setdefault(key, []).append(r.task_id)
+
+        return [
+            {"correction": text, "count": len(task_ids), "task_ids": task_ids[:5]}
+            for text, task_ids in grouped.items()
+            if len(task_ids) >= 2
+        ]

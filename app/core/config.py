@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8000)
     api_prefix: str = Field(default="/api/v1")
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
+    operator_api_key: str = Field(default="")
 
     # LLM Provider
     llm_provider: str = Field(default="ollama")
@@ -60,6 +61,16 @@ class Settings(BaseSettings):
     memory_semantic_top_k: int = Field(default=3, ge=1, le=20)
     memory_procedural_top_k: int = Field(default=2, ge=1, le=10)
     memory_max_context_chars: int = Field(default=2000, ge=200, le=12000)
+
+    # Phase 5: Scheduled Learning & Background Jobs
+    learning_scheduler_enabled: bool = Field(default=False)
+    learning_schedule_interval_hours: int = Field(default=6, ge=1, le=168)
+    learning_batch_size: int = Field(default=20, ge=1, le=100)
+    learning_lookback_days: int = Field(default=7, ge=1, le=90)
+    learning_max_retries: int = Field(default=3, ge=0, le=10)
+    learning_retry_backoff_seconds: int = Field(default=60, ge=5, le=3600)
+    learning_job_timeout_seconds: int = Field(default=300, ge=30, le=3600)
+    learning_consolidation_enabled: bool = Field(default=True)
 
     # Agent & Safety
     agent_max_plan_steps: int = Field(default=6)

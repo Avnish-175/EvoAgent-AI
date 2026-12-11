@@ -258,6 +258,126 @@ class LearningRunModel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class ScheduledJobModel(Base):
+    """Persistent configuration, checkpoint, and concurrency lock for scheduled learning."""
+
+    __tablename__ = "scheduled_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    job_key: Mapped[str] = mapped_column(
+        String(128), unique=True, index=True, nullable=False
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    interval_hours: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
+    batch_size: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    lookback_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    consolidation_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    last_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_successful_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_checkpoint_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    next_run_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_running: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class BackgroundJobModel(Base):
+    """Persisted execution record for background learning and consolidation jobs."""
+
+    __tablename__ = "background_jobs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    job_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    scheduled_job_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("scheduled_jobs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    trigger_source: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="scheduler"
+    )  # scheduler | manual | retry
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(128), unique=True, index=True, nullable=True
+    )
+    status: Mapped[str] = mapped_column(
+        String(32), default="pending", index=True, nullable=False
+    )  # pending | running | completed | failed | cancelled
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_retries: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    error_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    result_summary_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class ConsolidatedKnowledgeModel(Base):
+    """Structured provenance for experience-consolidated semantic insights."""
+
+    __tablename__ = "consolidated_knowledge"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    knowledge_key: Mapped[str] = mapped_column(
+        String(128), unique=True, index=True, nullable=False
+    )
+    knowledge_type: Mapped[str] = mapped_column(
+        String(64), nullable=False, index=True
+    )  # success_pattern | failure_cause | semantic_insight
+    source_type: Mapped[str] = mapped_column(
+        String(64), default="consolidated_experience", nullable=False
+    )
+    insight_text: Mapped[str] = mapped_column(Text, nullable=False)
+    supporting_episode_ids: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    confidence_score: Mapped[float] = mapped_column(Float, default=0.5, nullable=False)
+    verification_status: Mapped[str] = mapped_column(
+        String(32), default="verified", index=True, nullable=False
+    )  # verified | needs_review | contradictory | low_confidence
+    contradiction_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    chroma_document_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class StrategySnapshotModel(Base):
+    """Historical performance snapshot for planning strategies."""
+
+    __tablename__ = "strategy_snapshots"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    strategy_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    active_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    total_uses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    successful_uses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed_uses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    success_rate: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    avg_confidence: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
+    trend_direction: Mapped[str] = mapped_column(
+        String(32), default="insufficient_data", nullable=False
+    )  # improving | stable | degrading | insufficient_data
+    degradation_detected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    window_days: Mapped[int] = mapped_column(Integer, default=7, nullable=False)
+    snapshot_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+
+
 Index(
     "ix_learning_versions_type_key_version",
     LearningVersionModel.artifact_type,

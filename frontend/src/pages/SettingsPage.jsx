@@ -11,8 +11,11 @@ export function SettingsPage() {
     updateApiUrl,
     modelOverride,
     setModelOverride,
+    operatorKey,
+    updateOperatorKey,
   } = useAgentContext();
   const [urlInput, setUrlInput] = useState(apiBaseUrl);
+  const [keyInput, setKeyInput] = useState(operatorKey);
 
   const {
     data: health,
@@ -60,6 +63,25 @@ export function SettingsPage() {
               Apply
             </button>
           </form>
+          <label className="muted" style={{ display: "block", marginBottom: 14 }}>
+            Operator API Key (for Scheduler & Job Controls)
+            <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+              <input
+                type="password"
+                className="input"
+                value={keyInput}
+                onChange={(e) => setKeyInput(e.target.value)}
+                placeholder="Matches OPERATOR_API_KEY"
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => updateOperatorKey(keyInput)}
+              >
+                Set Key
+              </button>
+            </div>
+          </label>
           <JsonViewer data={health} emptyText="Health status unavailable." />
         </div>
 

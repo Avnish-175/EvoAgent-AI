@@ -41,6 +41,31 @@ export function LearningPage() {
     refetch: refetchStrategies,
   } = useApiQuery(() => agentApi.getStrategyMetrics(), []);
 
+  const {
+    data: schedulerStatus,
+    refetch: refetchScheduler,
+  } = useApiQuery(() => agentApi.getSchedulerStatus(), []);
+
+  const {
+    data: jobsPage,
+    refetch: refetchJobs,
+  } = useApiQuery(() => agentApi.listBackgroundJobs({ limit: 20 }), []);
+
+  const {
+    data: consolidationOverview,
+    refetch: refetchConsolidationOverview,
+  } = useApiQuery(() => agentApi.getConsolidationOverview(), []);
+
+  const {
+    data: consolidatedInsights,
+    refetch: refetchInsights,
+  } = useApiQuery(() => agentApi.listConsolidatedInsights(20), []);
+
+  const {
+    data: strategyTrends,
+    refetch: refetchTrends,
+  } = useApiQuery(() => agentApi.getStrategyTrends(20), []);
+
   const refreshAll = () => {
     setActionError(null);
     setActionMessage(null);
@@ -48,6 +73,11 @@ export function LearningPage() {
     refetchProposals();
     refetchVersions();
     refetchStrategies();
+    refetchScheduler();
+    refetchJobs();
+    refetchConsolidationOverview();
+    refetchInsights();
+    refetchTrends();
   };
 
   const handleProposalAction = async (action, proposal) => {
@@ -74,9 +104,7 @@ export function LearningPage() {
         setActionMessage(`Activated '${proposal.artifact_key}' as a new version.`);
       }
       setSelectedProposal(null);
-      refetchOverview();
-      refetchProposals();
-      refetchVersions();
+      refreshAll();
     } catch (err) {
       setActionError(extractApiError(err));
     }
@@ -100,9 +128,66 @@ export function LearningPage() {
       setActionMessage(
         `Rolled back '${ver.artifact_key}' (active version is now v${restored.version}).`
       );
-      refetchOverview();
-      refetchProposals();
-      refetchVersions();
+      refreshAll();
+    } catch (err) {
+      setActionError(extractApiError(err));
+    }
+  };
+
+  const handleToggleScheduler = async () => {
+    if (!schedulerStatus) return;
+    const nextEnabled = !schedulerStatus.enabled;
+    if (
+      !window.confirm(
+        `${nextEnabled ? "Enable" : "Disable"} the background learning scheduler?`
+      )
+    ) {
+      return;
+    }
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await agentApi.updateSchedulerConfig({ enabled: nextEnabled });
+      setActionMessage(`Scheduler ${nextEnabled ? "enabled" : "disabled"}.`);
+      refetchScheduler();
+    } catch (err) {
+      setActionError(extractApiError(err));
+    }
+  };
+
+  const handleTriggerScheduler = async () => {
+    if (
+      !window.confirm(
+        "Manually trigger a bounded scheduled learning and consolidation cycle now?"
+      )
+    ) {
+      return;
+    }
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const res = await agentApi.triggerScheduler();
+      if (res.skipped) {
+        setActionMessage(`Scheduler trigger skipped: ${res.reason}`);
+      } else {
+        setActionMessage(`Learning job completed (job_id=${res.job_id}).`);
+      }
+      refreshAll();
+    } catch (err) {
+      setActionError(extractApiError(err));
+    }
+  };
+
+  const handleRetryJob = async (job) => {
+    if (!window.confirm(`Retry failed background job '${job.id.slice(0, 8)}'?`)) {
+      return;
+    }
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      await agentApi.retryBackgroundJob(job.id);
+      setActionMessage(`Retried job '${job.id.slice(0, 8)}'.`);
+      refreshAll();
     } catch (err) {
       setActionError(extractApiError(err));
     }
@@ -115,9 +200,11 @@ export function LearningPage() {
     total_versions: 0,
   };
   const feedbackHistory = overview?.feedback_history || [];
-  const subsystems = overview?.subsystems || {};
   const proposals = proposalsPage?.items || [];
   const versions = versionsPage?.items || [];
+  const jobs = jobsPage?.items || [];
+  const insights = consolidatedInsights || [];
+  const trends = strategyTrends || [];
 
   return (
     <div>
@@ -125,7 +212,7 @@ export function LearningPage() {
         <div>
           <h1>Learning Center</h1>
           <p>
-            Evidence-based skill & strategy proposals, human approval controls, and reversible learning versions.
+            Scheduled learning, background jobs, consolidated knowledge, strategy trends, and human-approved proposals.
           </p>
         </div>
         <button
@@ -145,26 +232,230 @@ export function LearningPage() {
       <div className="grid-4">
         <StatCard label="Pending Proposals" value={metrics.pending_proposals} />
         <StatCard label="Approved / Active" value={metrics.approved_proposals} />
-        <StatCard label="Rejected Proposals" value={metrics.rejected_proposals} />
+        <StatCard label="Consolidated Insights" value={consolidationOverview?.total_insights ?? 0} />
         <StatCard label="Learning Versions" value={metrics.total_versions} />
       </div>
 
-      {/* Learning Subsystems */}
+      {/* Phase 5: Scheduler Panel & Background Jobs */}
       <div className="grid-2">
-        {Object.entries(subsystems).map(([key, info]) => (
-          <div className="card" key={key}>
-            <div className="card-title">
-              <span style={{ textTransform: "capitalize" }}>
-                {key.replace(/_/g, " ")}
-              </span>
-              <StatusBadge status={info.status} />
-            </div>
-            <p className="muted" style={{ marginBottom: 8 }}>
-              {info.description}
-            </p>
-            <div className="code-block">Implementation: {info.interface}</div>
+        <div className="card">
+          <div className="card-title">
+            <span>Scheduled Learning Engine</span>
+            <StatusBadge
+              status={
+                schedulerStatus?.is_running
+                  ? "running"
+                  : schedulerStatus?.enabled
+                  ? "ok"
+                  : "placeholder"
+              }
+            />
           </div>
-        ))}
+          {!schedulerStatus ? (
+            <p className="muted">Loading scheduler status...</p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div className="muted">
+                Interval: <strong>{schedulerStatus.interval_hours}h</strong> • Batch Size:{" "}
+                <strong>{schedulerStatus.batch_size}</strong> • Lookback:{" "}
+                <strong>{schedulerStatus.lookback_days}d</strong> • Consolidation:{" "}
+                <strong>{schedulerStatus.consolidation_enabled ? "On" : "Off"}</strong>
+              </div>
+              <div className="muted">
+                Last Successful Run: {formatDateTime(schedulerStatus.last_successful_at)}
+              </div>
+              <div className="muted">
+                Next Scheduled Run: {formatDateTime(schedulerStatus.next_run_at)}
+              </div>
+              <div style={{ display: "flex", gap: 8, marginTop: 6 }}>
+                <button className="btn btn-secondary" onClick={handleToggleScheduler}>
+                  {schedulerStatus.enabled ? "Disable Scheduler" : "Enable Scheduler"}
+                </button>
+                <button
+                  className="btn btn-primary"
+                  onClick={handleTriggerScheduler}
+                  disabled={schedulerStatus.is_running}
+                >
+                  Trigger Learning Cycle
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-title">Background Jobs</div>
+          {jobs.length === 0 ? (
+            <p className="muted">No background jobs recorded yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Trigger / Type</th>
+                    <th>Status</th>
+                    <th>Attempts</th>
+                    <th>Duration</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {jobs.map((job) => (
+                    <tr key={job.id}>
+                      <td>
+                        <div>{job.trigger_source}</div>
+                        <div className="muted mono">{job.id.slice(0, 8)}</div>
+                      </td>
+                      <td>
+                        <StatusBadge status={job.status} />
+                        {job.error_summary ? (
+                          <div className="muted" style={{ fontSize: "0.75rem" }}>
+                            {job.error_summary.slice(0, 60)}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        {job.attempt_count}/{job.max_retries}
+                      </td>
+                      <td>
+                        {job.duration_seconds != null ? `${job.duration_seconds}s` : "—"}
+                      </td>
+                      <td>
+                        {job.status === "failed" && job.attempt_count < job.max_retries ? (
+                          <button
+                            className="btn btn-secondary"
+                            onClick={() => handleRetryJob(job)}
+                          >
+                            Retry
+                          </button>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Phase 5: Consolidated Knowledge & Strategy Trends */}
+      <div className="grid-2">
+        <div className="card">
+          <div className="card-title">
+            <span>Consolidated Knowledge</span>
+            <span className="muted">
+              Verified: {consolidationOverview?.verified_insights ?? 0} • Contradictory:{" "}
+              {consolidationOverview?.contradictory_insights ?? 0}
+            </span>
+          </div>
+          {insights.length === 0 ? (
+            <p className="muted">No consolidated insights generated yet.</p>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {insights.map((ins) => (
+                <div
+                  key={ins.id}
+                  style={{
+                    padding: "10px 12px",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: "var(--radius-sm)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                    <strong className="mono">{ins.knowledge_key}</strong>
+                    <StatusBadge
+                      status={
+                        ins.verification_status === "verified"
+                          ? "ok"
+                          : ins.verification_status === "contradictory"
+                          ? "failed"
+                          : "awaiting_approval"
+                      }
+                    />
+                  </div>
+                  <p style={{ marginTop: 6, fontSize: "0.88rem" }}>{ins.insight_text}</p>
+                  <div className="muted" style={{ marginTop: 4 }}>
+                    Evidence: {ins.evidence_count} episodes • Confidence:{" "}
+                    {Number(ins.confidence_score).toFixed(2)}
+                  </div>
+                  {ins.contradiction_notes ? (
+                    <div className="alert alert-error" style={{ marginTop: 8, marginBottom: 0 }}>
+                      Contradiction: {ins.contradiction_notes}
+                    </div>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-title">Strategy Performance & Trends</div>
+          {!strategies || strategies.length === 0 ? (
+            <p className="muted">No strategy metrics available yet.</p>
+          ) : (
+            <div className="table-wrap" style={{ marginBottom: 14 }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Strategy</th>
+                    <th>Uses</th>
+                    <th>Success</th>
+                    <th>Recommendation</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {strategies.map((s) => (
+                    <tr key={s.strategy_key}>
+                      <td className="mono">{s.strategy_key}</td>
+                      <td>{s.total_uses}</td>
+                      <td>{Math.round((s.success_rate || 0) * 100)}%</td>
+                      <td className="muted">{s.recommendation || "Monitoring"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <div className="stat-label" style={{ marginBottom: 6 }}>
+            Historical Snapshots ({trends.length})
+          </div>
+          {trends.length === 0 ? (
+            <p className="muted">No historical strategy snapshots recorded yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Strategy</th>
+                    <th>Trend</th>
+                    <th>Rate</th>
+                    <th>Snapshot</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trends.slice(0, 8).map((tr) => (
+                    <tr key={tr.id}>
+                      <td className="mono">{tr.strategy_key}</td>
+                      <td>
+                        <StatusBadge
+                          status={tr.degradation_detected ? "failed" : "ok"}
+                        />{" "}
+                        <span className="muted">{tr.trend_direction}</span>
+                      </td>
+                      <td>{Math.round((tr.success_rate || 0) * 100)}%</td>
+                      <td className="muted">{formatDateTime(tr.snapshot_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Proposals & Inspector */}
@@ -188,9 +479,7 @@ export function LearningPage() {
           </div>
 
           {proposals.length === 0 ? (
-            <p className="muted">
-              No learning proposals yet. Proposals are generated automatically when sufficient validated evidence exists.
-            </p>
+            <p className="muted">No learning proposals yet.</p>
           ) : (
             <div className="table-wrap">
               <table>
@@ -262,10 +551,9 @@ export function LearningPage() {
             <span>Proposal Details & Supporting Evidence</span>
             {selectedProposal ? <StatusBadge status={selectedProposal.status} /> : null}
           </div>
-
           {!selectedProposal ? (
             <p className="muted">
-              Select a proposal to inspect its declarative steps, supporting episodic memory IDs, and evidence summary.
+              Select a proposal to inspect its declarative steps, supporting episode IDs, and evidence summary.
             </p>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -282,45 +570,13 @@ export function LearningPage() {
                 data={selectedProposal.supporting_episode_ids}
                 emptyText="No direct episode IDs attached."
               />
-              <div className="stat-label">Evidence Summary</div>
-              <JsonViewer data={selectedProposal.evidence_summary_json} />
             </div>
           )}
         </div>
       </div>
 
-      {/* Strategy Performance & Version History */}
+      {/* Version History & Feedback */}
       <div className="grid-2">
-        <div className="card">
-          <div className="card-title">Strategy Performance & Recommendations</div>
-          {!strategies || strategies.length === 0 ? (
-            <p className="muted">No completed/failed tasks evaluated for strategy metrics yet.</p>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Strategy</th>
-                    <th>Uses</th>
-                    <th>Success Rate</th>
-                    <th>Recommendation</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {strategies.map((s) => (
-                    <tr key={s.strategy_key}>
-                      <td className="mono">{s.strategy_key}</td>
-                      <td>{s.total_uses}</td>
-                      <td>{Math.round((s.success_rate || 0) * 100)}%</td>
-                      <td className="muted">{s.recommendation || "Insufficient evidence"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-
         <div className="card">
           <div className="card-title">Learning Version History</div>
           {versions.length === 0 ? (
@@ -368,39 +624,36 @@ export function LearningPage() {
             </div>
           )}
         </div>
-      </div>
 
-      {/* Feedback History */}
-      <div className="card">
-        <div className="card-title">User Feedback History</div>
-        {feedbackHistory.length === 0 ? (
-          <p className="muted">No user feedback submitted yet.</p>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Task</th>
-                  <th>Rating</th>
-                  <th>Comment</th>
-                  <th>Correction</th>
-                  <th>Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {feedbackHistory.map((item) => (
-                  <tr key={item.id}>
-                    <td className="mono">{item.task_id.slice(0, 8)}</td>
-                    <td>{item.rating}/5</td>
-                    <td>{item.comment || "—"}</td>
-                    <td>{item.correction || "—"}</td>
-                    <td className="muted">{formatDateTime(item.created_at)}</td>
+        <div className="card">
+          <div className="card-title">User Feedback History</div>
+          {feedbackHistory.length === 0 ? (
+            <p className="muted">No user feedback submitted yet.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Task</th>
+                    <th>Rating</th>
+                    <th>Comment</th>
+                    <th>Date</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {feedbackHistory.map((item) => (
+                    <tr key={item.id}>
+                      <td className="mono">{item.task_id.slice(0, 8)}</td>
+                      <td>{item.rating}/5</td>
+                      <td>{item.comment || "—"}</td>
+                      <td className="muted">{formatDateTime(item.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -164,4 +164,50 @@ export const agentApi = {
     const { data } = await apiClient.get("/learning/strategies");
     return data;
   },
+
+  getSchedulerStatus: async () => {
+    const { data } = await apiClient.get("/learning/scheduler/status");
+    return data;
+  },
+
+  updateSchedulerConfig: async (payload) => {
+    const { data } = await apiClient.put("/learning/scheduler/config", payload);
+    return data;
+  },
+
+  triggerScheduler: async () => {
+    const { data } = await apiClient.post("/learning/scheduler/trigger");
+    return data;
+  },
+
+  listBackgroundJobs: async ({ status, limit = 25 } = {}) => {
+    const params = { limit };
+    if (status) params.status = status;
+    const { data } = await apiClient.get("/learning/jobs", { params });
+    return data;
+  },
+
+  retryBackgroundJob: async (jobId) => {
+    const { data } = await apiClient.post(`/learning/jobs/${jobId}/retry`);
+    return data;
+  },
+
+  getConsolidationOverview: async () => {
+    const { data } = await apiClient.get("/learning/consolidation/overview");
+    return data;
+  },
+
+  listConsolidatedInsights: async (limit = 25) => {
+    const { data } = await apiClient.get("/learning/consolidation/insights", {
+      params: { limit },
+    });
+    return data;
+  },
+
+  getStrategyTrends: async (limit = 30) => {
+    const { data } = await apiClient.get("/learning/strategies/trends", {
+      params: { limit },
+    });
+    return data;
+  },
 };

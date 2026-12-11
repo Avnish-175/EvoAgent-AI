@@ -108,3 +108,119 @@ class StrategyMetricsItem(BaseModel):
     avg_confidence: float
     active_version: Optional[int] = None
     recommendation: Optional[str] = None
+
+
+class SchedulerConfigResponse(BaseModel):
+    """Persisted scheduled learning configuration."""
+
+    job_key: str
+    enabled: bool
+    interval_hours: int
+    batch_size: int
+    lookback_days: int
+    consolidation_enabled: bool
+
+
+class SchedulerConfigUpdateRequest(BaseModel):
+    """Request to update scheduler configuration."""
+
+    enabled: Optional[bool] = None
+    interval_hours: Optional[int] = Field(default=None, ge=1, le=168)
+    batch_size: Optional[int] = Field(default=None, ge=1, le=100)
+    lookback_days: Optional[int] = Field(default=None, ge=1, le=90)
+    consolidation_enabled: Optional[bool] = None
+
+
+class SchedulerStatusResponse(BaseModel):
+    """Current scheduler runtime and checkpoint status."""
+
+    job_key: str
+    enabled: bool
+    is_running: bool
+    interval_hours: int
+    batch_size: int
+    lookback_days: int
+    consolidation_enabled: bool
+    last_run_at: Optional[datetime] = None
+    last_successful_at: Optional[datetime] = None
+    last_checkpoint_at: Optional[datetime] = None
+    next_run_at: Optional[datetime] = None
+
+
+class BackgroundJobResponse(BaseModel):
+    """Public representation of a background learning job."""
+
+    id: str
+    job_type: str
+    scheduled_job_id: Optional[str] = None
+    trigger_source: str
+    status: str
+    attempt_count: int
+    max_retries: int
+    next_retry_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    duration_seconds: Optional[float] = None
+    error_summary: Optional[str] = None
+    result_summary_json: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class BackgroundJobListResponse(BaseModel):
+    """Paginated background job list."""
+
+    total: int
+    limit: int
+    offset: int
+    items: List[BackgroundJobResponse]
+
+
+class ConsolidatedKnowledgeResponse(BaseModel):
+    """Public representation of a consolidated knowledge insight."""
+
+    id: str
+    knowledge_key: str
+    knowledge_type: str
+    source_type: str
+    insight_text: str
+    supporting_episode_ids: List[str] = Field(default_factory=list)
+    evidence_count: int
+    confidence_score: float
+    verification_status: str
+    contradiction_notes: Optional[str] = None
+    chroma_document_id: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ConsolidationOverviewResponse(BaseModel):
+    """Summary counts for consolidated knowledge."""
+
+    total_insights: int
+    verified_insights: int
+    contradictory_insights: int
+    low_confidence_insights: int
+
+
+class StrategyTrendResponse(BaseModel):
+    """Historical strategy performance snapshot."""
+
+    id: str
+    strategy_key: str
+    active_version: Optional[int] = None
+    total_uses: int
+    successful_uses: int
+    failed_uses: int
+    success_rate: float
+    avg_confidence: float
+    trend_direction: str
+    degradation_detected: bool
+    window_days: int
+    snapshot_at: datetime
+
+    model_config = {"from_attributes": True}

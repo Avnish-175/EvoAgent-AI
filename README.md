@@ -21,6 +21,14 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
     - **Learning Center**: Feedback history, learning versions, and Phase 2+ learning interfaces.
     - **Settings**: LLM provider, Ollama model override, backend health, and allowlisted tools.
 
+## Phase 5: Scheduled Learning & Autonomous Improvement
+
+- **Scheduled Learning Engine (`app/learning/scheduler.py`)**: Periodically analyzes new episodic memories and feedback since the last checkpoint, runs idempotent `LearningService` cycles, consolidates recurring patterns, and records strategy snapshots.
+- **Background Job Management (`app/learning/job_manager.py`)**: Persists `scheduled_jobs` and `background_jobs` in PostgreSQL with DB-level overlap locking, bounded retries with exponential backoff, and startup recovery for interrupted jobs.
+- **Experience Consolidation (`app/learning/consolidator.py`)**: Groups recurring validated episodes into provenance-tracked insights (`consolidated_knowledge`), detects contradictions, and optionally stores verified insights in ChromaDB (`source_type="consolidated_experience"`).
+- **Protected Controls**: `PUT /api/v1/learning/scheduler/config`, `POST /api/v1/learning/scheduler/trigger`, and `POST /api/v1/learning/jobs/{job_id}/retry` require `OPERATOR_API_KEY` via `X-API-Key` or `Authorization: Bearer`.
+- **Safety**: Proposals still require explicit human approval before activation; no source-code modification, safety-policy changes, or arbitrary code/shell execution is permitted.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

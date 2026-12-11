@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState } from "react";
-import { setApiBaseUrl } from "../api/client";
+import { setApiBaseUrl, setOperatorApiKey } from "../api/client";
 import { generateSessionId } from "../utils/formatters";
 
 const AgentContext = createContext(null);
@@ -10,10 +10,16 @@ export function AgentProvider({ children }) {
   const [apiBaseUrl, updateApiBaseUrlState] = useState(
     import.meta.env.VITE_API_BASE_URL || "/api/v1"
   );
+  const [operatorKey, setOperatorKeyState] = useState("");
 
   const updateApiUrl = (nextUrl) => {
     updateApiBaseUrlState(nextUrl);
     setApiBaseUrl(nextUrl);
+  };
+
+  const updateOperatorKey = (nextKey) => {
+    setOperatorKeyState(nextKey);
+    setOperatorApiKey(nextKey);
   };
 
   const resetSession = () => {
@@ -30,6 +36,8 @@ export function AgentProvider({ children }) {
         setModelOverride,
         apiBaseUrl,
         updateApiUrl,
+        operatorKey,
+        updateOperatorKey,
       }}
     >
       {children}

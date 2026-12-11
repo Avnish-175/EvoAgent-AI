@@ -17,6 +17,14 @@ export function setApiBaseUrl(url) {
   }
 }
 
+export function setOperatorApiKey(apiKey) {
+  if (apiKey && apiKey.trim()) {
+    apiClient.defaults.headers.common["X-API-Key"] = apiKey.trim();
+  } else {
+    delete apiClient.defaults.headers.common["X-API-Key"];
+  }
+}
+
 export function extractApiError(err) {
   if (err?.response?.data?.detail) {
     return String(err.response.data.detail);
