@@ -18,6 +18,7 @@ from app.evaluation import (
     EvaluationReportService,
     EvaluationRunner,
     EvaluationScorer,
+    RegressionService,
 )
 from app.learning.job_manager import BackgroundJobManager
 from app.learning.scheduler import ScheduledLearningService
@@ -188,6 +189,13 @@ def get_benchmark_service(
 ) -> BenchmarkService:
     """Provide a request-scoped BenchmarkService."""
     return BenchmarkService(db=db)
+
+
+def get_regression_service(
+    db: Session = Depends(get_db),
+) -> RegressionService:
+    """Provide a request-scoped RegressionService."""
+    return RegressionService(db=db)
 
 
 def get_evaluation_runner(

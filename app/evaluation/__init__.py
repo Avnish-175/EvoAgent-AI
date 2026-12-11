@@ -12,6 +12,7 @@ from app.evaluation.dataset_service import (
 )
 from app.evaluation.engine import EvaluationEngine
 from app.evaluation.report_service import EvaluationReportService, EvaluationRunNotFoundError
+from app.evaluation.regression_service import RegressionReportNotFoundError, RegressionService
 from app.evaluation.runner import EvaluationConflictError, EvaluationRunner
 from app.evaluation.scorer import CaseScoreOutcome, EvaluationScorer
 
@@ -28,6 +29,8 @@ __all__ = [
     "EvaluationRunner",
     "EvaluationScorer",
     "EvaluationValidationError",
+    "RegressionReportNotFoundError",
+    "RegressionService",
     "ensure_builtin_benchmarks",
     "extract_case_meta",
     "extract_run_meta",

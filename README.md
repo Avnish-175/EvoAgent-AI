@@ -104,6 +104,15 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - Endpoints: `GET /benchmarks/datasets`, `GET /benchmarks/datasets/{id}`, `POST /benchmarks/datasets`, `GET /benchmarks/datasets/{id}/versions`, `POST /benchmarks/runs`, `GET /benchmarks/runs`, `GET /benchmarks/runs/{id}`, `POST /benchmarks/compare` (all `operator`/`admin` protected).
   - Limitations: Benchmark execution is deterministic-first and synchronous per HTTP request within `EVALUATION_MAX_BATCH_SIZE` and `EVALUATION_DEFAULT_TIMEOUT_SECONDS`; it does not execute arbitrary shell/Python code or auto-activate learning proposals.
 
+## Phase 9.3: Regression Detection & Comparative Evaluation
+
+- **Regression Detection & Compatibility (`app/evaluation/regression_service.py`)**:
+  - `RegressionService.compare_runs` validates dataset identity/version, case-set consistency, category/difficulty, scoring criteria, expected behavior, and run completion status before classifying cases as `regression`, `improvement`, `newly_passing`, `newly_failing`, `unchanged`, or `inconclusive`.
+  - Skipped, missing, invalid, or non-comparable cases are never classified as regressions; incompatible comparisons are marked `verdict="inconclusive"` with explicit reasons.
+  - Comparative reports are persisted immutably in `audit_logs` (`event_type="regression_report"`) without modifying historical evaluation data or auto-activating learning proposals.
+- **Historical Trends & API/UI (`/api/v1/evaluations/compare`, `/regressions`, `/trends`, `EvaluationPage.jsx`, `BenchmarkPage.jsx`)**:
+  - Tracks bounded historical score timelines, category/difficulty trends, regression/improvement frequency, and agent/strategy version transitions per user.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

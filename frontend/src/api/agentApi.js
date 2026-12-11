@@ -490,4 +490,31 @@ export const agentApi = {
     });
     return data;
   },
+
+  compareEvaluationRuns: async (baselineRunId, candidateRunId) => {
+    const { data } = await apiClient.post("/evaluations/compare", {
+      baseline_run_id: baselineRunId,
+      candidate_run_id: candidateRunId,
+    });
+    return data;
+  },
+
+  listRegressionReports: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/evaluations/regressions", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  getRegressionReport: async (reportId) => {
+    const { data } = await apiClient.get(`/evaluations/regressions/${reportId}`);
+    return data;
+  },
+
+  getEvaluationTrends: async ({ datasetId = null, limit = 30 } = {}) => {
+    const params = { limit };
+    if (datasetId) params.dataset_id = datasetId;
+    const { data } = await apiClient.get("/evaluations/trends", { params });
+    return data;
+  },
 };

@@ -239,3 +239,127 @@ class BenchmarkComparisonResponse(BaseModel):
     difficulty_deltas: List[BenchmarkScoreDelta] = Field(default_factory=list)
     newly_failing_cases: List[BenchmarkCaseDelta] = Field(default_factory=list)
     newly_passing_cases: List[BenchmarkCaseDelta] = Field(default_factory=list)
+
+
+CaseClassification = Literal[
+    "regression",
+    "improvement",
+    "newly_passing",
+    "newly_failing",
+    "unchanged",
+    "inconclusive",
+]
+
+
+class VersionComparisonSummary(BaseModel):
+    baseline_agent_version: Optional[str] = None
+    candidate_agent_version: Optional[str] = None
+    baseline_strategy_version: Optional[str] = None
+    candidate_strategy_version: Optional[str] = None
+    agent_version_changed: bool = False
+    strategy_version_changed: bool = False
+
+
+class RegressionCaseComparison(BaseModel):
+    case_key: str
+    category: str
+    difficulty: str = "medium"
+    classification: CaseClassification
+    baseline_status: Optional[str] = None
+    candidate_status: Optional[str] = None
+    baseline_score: Optional[float] = None
+    candidate_score: Optional[float] = None
+    score_delta: Optional[float] = None
+    failure_explanation: Optional[str] = None
+
+
+class RegressionReportSummary(BaseModel):
+    report_id: str
+    baseline_run_id: str
+    candidate_run_id: str
+    dataset_name: str
+    dataset_version: int
+    comparable: bool
+    comparability_status: Literal["comparable", "partially_comparable", "not_comparable"]
+    verdict: Literal["regression", "improvement", "unchanged", "inconclusive"]
+    overall_score_delta: Optional[float] = None
+    regressed_count: int = 0
+    recovered_count: int = 0
+    newly_failing_count: int = 0
+    newly_passing_count: int = 0
+    created_at: datetime
+
+
+class RegressionReportResponse(BaseModel):
+    report_id: Optional[str] = None
+    created_at: datetime
+    comparable: bool
+    comparability_status: Literal["comparable", "partially_comparable", "not_comparable"]
+    comparability_reasons: List[str] = Field(default_factory=list)
+    verdict: Literal["regression", "improvement", "unchanged", "inconclusive"]
+    baseline: BenchmarkRunSummary
+    candidate: BenchmarkRunSummary
+    version_comparison: VersionComparisonSummary
+    overall_score_delta: Optional[float] = None
+    category_deltas: List[BenchmarkScoreDelta] = Field(default_factory=list)
+    difficulty_deltas: List[BenchmarkScoreDelta] = Field(default_factory=list)
+    newly_failing_cases: List[RegressionCaseComparison] = Field(default_factory=list)
+    newly_passing_cases: List[RegressionCaseComparison] = Field(default_factory=list)
+    regressed_cases: List[RegressionCaseComparison] = Field(default_factory=list)
+    recovered_cases: List[RegressionCaseComparison] = Field(default_factory=list)
+    unchanged_count: int = 0
+    inconclusive_count: int = 0
+    case_comparisons: List[RegressionCaseComparison] = Field(default_factory=list)
+
+
+class TrendRunPoint(BaseModel):
+    run_id: str
+    dataset_id: str
+    dataset_name: str
+    dataset_version: int
+    status: str
+    overall_score: Optional[float] = None
+    category_scores: Dict[str, Optional[float]] = Field(default_factory=dict)
+    difficulty_scores: Dict[str, Optional[float]] = Field(default_factory=dict)
+    passed_cases: int
+    failed_cases: int
+    skipped_cases: int
+    agent_version: Optional[str] = None
+    strategy_version: Optional[str] = None
+    started_at: datetime
+
+
+class CategoryTrendPoint(BaseModel):
+    run_id: str
+    score: Optional[float] = None
+    started_at: datetime
+
+
+class VersionChangeEvent(BaseModel):
+    run_id: str
+    previous_agent_version: Optional[str] = None
+    agent_version: Optional[str] = None
+    previous_strategy_version: Optional[str] = None
+    strategy_version: Optional[str] = None
+    overall_score: Optional[float] = None
+    started_at: datetime
+
+
+class RegressionFrequencySummary(BaseModel):
+    total_reports: int = 0
+    regression_count: int = 0
+    improvement_count: int = 0
+    unchanged_count: int = 0
+    inconclusive_count: int = 0
+    regression_rate: float = 0.0
+    improvement_rate: float = 0.0
+
+
+class EvaluationTrendsResponse(BaseModel):
+    total_runs: int
+    completed_runs: int
+    score_timeline: List[TrendRunPoint] = Field(default_factory=list)
+    category_trends: Dict[str, List[CategoryTrendPoint]] = Field(default_factory=dict)
+    difficulty_trends: Dict[str, List[CategoryTrendPoint]] = Field(default_factory=dict)
+    regression_frequency: RegressionFrequencySummary
+    version_changes: List[VersionChangeEvent] = Field(default_factory=list)

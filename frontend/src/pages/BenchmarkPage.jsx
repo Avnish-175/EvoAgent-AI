@@ -429,6 +429,19 @@ export function BenchmarkPage() {
                   <StatusBadge status={comparison.verdict} />
                   <span>Comparability: <strong>{comparison.comparability_status}</strong></span>
                   <span>Overall Delta: <strong>{formatDelta(comparison.overall_score_delta)}</strong></span>
+                  {comparison.version_comparison && (
+                    <span className="muted" style={{ fontSize: "0.85rem" }}>
+                      Agent: {comparison.version_comparison.baseline_agent_version || "-"} →{" "}
+                      {comparison.version_comparison.candidate_agent_version || "-"} | Strategy:{" "}
+                      {comparison.version_comparison.baseline_strategy_version || "-"} →{" "}
+                      {comparison.version_comparison.candidate_strategy_version || "-"}
+                    </span>
+                  )}
+                </div>
+                <div className="muted" style={{ fontSize: "0.85rem", marginBottom: "0.5rem" }}>
+                  Regressed: {(comparison.regressed_cases || []).length} | Recovered:{" "}
+                  {(comparison.recovered_cases || []).length} | Unchanged: {comparison.unchanged_count ?? 0} | Inconclusive:{" "}
+                  {comparison.inconclusive_count ?? 0}
                 </div>
                 {comparison.comparability_reasons && comparison.comparability_reasons.length > 0 && (
                   <div className="alert alert-error" style={{ marginBottom: "0.75rem" }}>

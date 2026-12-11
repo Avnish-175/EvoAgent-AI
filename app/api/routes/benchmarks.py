@@ -9,6 +9,7 @@ from app.api.dependencies import (
     get_evaluation_dataset_service,
     get_evaluation_report_service,
     get_evaluation_runner,
+    get_regression_service,
     require_operator,
 )
 from app.api.routes.evaluations import _to_dataset_response, _to_run_response
@@ -23,15 +24,16 @@ from app.evaluation import (
     EvaluationRunNotFoundError,
     EvaluationRunner,
     EvaluationValidationError,
+    RegressionService,
 )
 from app.schemas.evaluation import (
     BenchmarkCompareRequest,
-    BenchmarkComparisonResponse,
     DatasetVersionSummary,
     EvaluationDatasetCreateRequest,
     EvaluationDatasetResponse,
     EvaluationRunResponse,
     EvaluationRunStartRequest,
+    RegressionReportResponse,
 )
 
 router = APIRouter(prefix="/benchmarks", tags=["benchmarks"])
@@ -163,18 +165,19 @@ def get_benchmark_run_status(
     return _to_run_response(run, results)
 
 
-@router.post("/compare", response_model=BenchmarkComparisonResponse)
+@router.post("/compare", response_model=RegressionReportResponse)
 def compare_benchmark_runs(
     payload: BenchmarkCompareRequest,
     current_user: UserModel = Depends(require_operator),
-    benchmark_service: BenchmarkService = Depends(get_benchmark_service),
-) -> BenchmarkComparisonResponse:
-    """Compare two benchmark runs, reporting comparability and score/case deltas."""
+    regression_service: RegressionService = Depends(get_regression_service),
+) -> RegressionReportResponse:
+    """Compare two benchmark runs, classify regressions/improvements, and persist a regression report."""
     try:
-        return benchmark_service.compare_runs(
+        return regression_service.compare_runs(
             baseline_run_id=payload.baseline_run_id,
             candidate_run_id=payload.candidate_run_id,
             user_id=current_user.id,
+            persist=True,
         )
     except EvaluationRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

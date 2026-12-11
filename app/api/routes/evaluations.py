@@ -1,6 +1,6 @@
 """Authenticated, RBAC-protected Evaluation Framework endpoints."""
 
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -8,6 +8,7 @@ from app.api.dependencies import (
     get_evaluation_dataset_service,
     get_evaluation_report_service,
     get_evaluation_runner,
+    get_regression_service,
     require_operator,
 )
 from app.db.models import EvaluationCaseModel, EvaluationDatasetModel, EvaluationRunModel, UserModel
@@ -20,11 +21,14 @@ from app.evaluation import (
     EvaluationRunNotFoundError,
     EvaluationRunner,
     EvaluationValidationError,
+    RegressionReportNotFoundError,
+    RegressionService,
     extract_case_meta,
     extract_run_meta,
     is_builtin_dataset,
 )
 from app.schemas.evaluation import (
+    BenchmarkCompareRequest,
     EvaluationCaseResponse,
     EvaluationDatasetCreateRequest,
     EvaluationDatasetResponse,
@@ -33,6 +37,9 @@ from app.schemas.evaluation import (
     EvaluationResultResponse,
     EvaluationRunResponse,
     EvaluationRunStartRequest,
+    EvaluationTrendsResponse,
+    RegressionReportResponse,
+    RegressionReportSummary,
 )
 
 router = APIRouter(prefix="/evaluations", tags=["evaluations"])
@@ -265,3 +272,56 @@ def get_evaluation_metrics(
 ) -> EvaluationMetricsResponse:
     """Retrieve aggregate evaluation metrics across the user's completed runs."""
     return report_service.get_metrics(user_id=current_user.id, limit=limit)
+
+
+@router.post("/compare", response_model=RegressionReportResponse)
+def compare_evaluation_runs(
+    payload: BenchmarkCompareRequest,
+    current_user: UserModel = Depends(require_operator),
+    regression_service: RegressionService = Depends(get_regression_service),
+) -> RegressionReportResponse:
+    """Compare two evaluation runs, detect regressions/improvements, and persist a regression report."""
+    try:
+        return regression_service.compare_runs(
+            baseline_run_id=payload.baseline_run_id,
+            candidate_run_id=payload.candidate_run_id,
+            user_id=current_user.id,
+            persist=True,
+        )
+    except EvaluationRunNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/regressions", response_model=List[RegressionReportSummary])
+def list_regression_reports(
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserModel = Depends(require_operator),
+    regression_service: RegressionService = Depends(get_regression_service),
+) -> List[RegressionReportSummary]:
+    """List persisted regression reports owned by the authenticated operator/admin."""
+    return regression_service.list_reports(user_id=current_user.id, limit=limit, offset=offset)
+
+
+@router.get("/regressions/{report_id}", response_model=RegressionReportResponse)
+def get_regression_report(
+    report_id: str,
+    current_user: UserModel = Depends(require_operator),
+    regression_service: RegressionService = Depends(get_regression_service),
+) -> RegressionReportResponse:
+    """Retrieve a detailed regression report owned by the authenticated operator/admin."""
+    try:
+        return regression_service.get_report(report_id=report_id, user_id=current_user.id)
+    except RegressionReportNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/trends", response_model=EvaluationTrendsResponse)
+def get_evaluation_trends(
+    dataset_id: Optional[str] = Query(default=None, max_length=36),
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: UserModel = Depends(require_operator),
+    regression_service: RegressionService = Depends(get_regression_service),
+) -> EvaluationTrendsResponse:
+    """View bounded historical evaluation score, category, difficulty, regression, and version trends."""
+    return regression_service.get_trends(user_id=current_user.id, dataset_id=dataset_id, limit=limit)

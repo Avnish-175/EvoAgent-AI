@@ -10,10 +10,20 @@ function formatScore(score) {
   return `${Math.round(score * 100)}%`;
 }
 
+function formatDelta(delta) {
+  if (delta === null || delta === undefined) return "N/A";
+  const pct = Math.round(delta * 100);
+  return pct > 0 ? `+${pct}%` : `${pct}%`;
+}
+
 export function EvaluationPage() {
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
   const [selectedRun, setSelectedRun] = useState(null);
   const [running, setRunning] = useState(false);
+  const [baselineRunId, setBaselineRunId] = useState("");
+  const [candidateRunId, setCandidateRunId] = useState("");
+  const [selectedReport, setSelectedReport] = useState(null);
+  const [comparing, setComparing] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
@@ -37,6 +47,16 @@ export function EvaluationPage() {
     refetch: refetchRuns,
   } = useApiQuery(() => agentApi.listEvaluationRuns(25, 0), []);
 
+  const {
+    data: trends,
+    refetch: refetchTrends,
+  } = useApiQuery(() => agentApi.getEvaluationTrends({ limit: 20 }), []);
+
+  const {
+    data: regressionReports,
+    refetch: refetchReports,
+  } = useApiQuery(() => agentApi.listRegressionReports(20, 0), []);
+
   const handleStartRun = async () => {
     const targetId = selectedDatasetId || (datasets && datasets[0]?.id);
     if (!targetId) return;
@@ -50,11 +70,36 @@ export function EvaluationPage() {
       const run = await agentApi.startEvaluationRun(targetId);
       setSelectedRun(run);
       setActionSuccess(`Evaluation run completed with status: ${run.status}`);
-      await Promise.all([refetchRuns(), refetchMetrics()]);
+      await Promise.all([refetchRuns(), refetchMetrics(), refetchTrends()]);
     } catch (err) {
       setActionError(extractApiError(err));
     } finally {
       setRunning(false);
+    }
+  };
+
+  const handleCompareRuns = async () => {
+    if (!baselineRunId || !candidateRunId) return;
+    setComparing(true);
+    setActionError(null);
+    try {
+      const report = await agentApi.compareEvaluationRuns(baselineRunId, candidateRunId);
+      setSelectedReport(report);
+      await Promise.all([refetchReports(), refetchTrends()]);
+    } catch (err) {
+      setActionError(extractApiError(err));
+    } finally {
+      setComparing(false);
+    }
+  };
+
+  const handleSelectReport = async (reportId) => {
+    setActionError(null);
+    try {
+      const report = await agentApi.getRegressionReport(reportId);
+      setSelectedReport(report);
+    } catch (err) {
+      setActionError(extractApiError(err));
     }
   };
 
@@ -241,6 +286,173 @@ export function EvaluationPage() {
               )}
             </div>
           )}
+        </div>
+      </div>
+
+      <div className="card" style={{ marginTop: "1rem" }}>
+        <h3>Historical Trends &amp; Regression Frequency</h3>
+        {!trends || trends.total_runs === 0 ? (
+          <p className="muted">No historical runs recorded yet.</p>
+        ) : (
+          <div>
+            <div className="stats-grid" style={{ marginBottom: "0.75rem" }}>
+              <div className="card">
+                <div className="muted">Total Reports</div>
+                <h2>{trends.regression_frequency?.total_reports ?? 0}</h2>
+              </div>
+              <div className="card">
+                <div className="muted">Regressions</div>
+                <h2>{trends.regression_frequency?.regression_count ?? 0}</h2>
+              </div>
+              <div className="card">
+                <div className="muted">Improvements</div>
+                <h2>{trends.regression_frequency?.improvement_count ?? 0}</h2>
+              </div>
+              <div className="card">
+                <div className="muted">Version Changes</div>
+                <h2>{(trends.version_changes || []).length}</h2>
+              </div>
+            </div>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Dataset</th>
+                  <th>Score</th>
+                  <th>P / F / S</th>
+                  <th>Agent / Strategy</th>
+                  <th>Started</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(trends.score_timeline || []).slice(-10).map((pt) => (
+                  <tr key={pt.run_id}>
+                    <td>{pt.dataset_name} (v{pt.dataset_version})</td>
+                    <td>{formatScore(pt.overall_score)}</td>
+                    <td>{pt.passed_cases} / {pt.failed_cases} / {pt.skipped_cases}</td>
+                    <td className="mono">{pt.agent_version || "-"} / {pt.strategy_version || "-"}</td>
+                    <td>{formatDateTime(pt.started_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ marginTop: "1rem" }}>
+        <h3>Regression Detection &amp; Comparative Reports</h3>
+        {!runs || runs.length < 2 ? (
+          <p className="muted">Run at least two evaluations to detect regressions.</p>
+        ) : (
+          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+            <select value={baselineRunId} onChange={(e) => setBaselineRunId(e.target.value)}>
+              <option value="">Select Baseline Run</option>
+              {runs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.dataset_name || r.dataset_id.slice(0, 8)} v{r.dataset_version} ({formatScore(r.overall_score)}) - {formatDateTime(r.started_at)}
+                </option>
+              ))}
+            </select>
+            <select value={candidateRunId} onChange={(e) => setCandidateRunId(e.target.value)}>
+              <option value="">Select Candidate Run</option>
+              {runs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.dataset_name || r.dataset_id.slice(0, 8)} v{r.dataset_version} ({formatScore(r.overall_score)}) - {formatDateTime(r.started_at)}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleCompareRuns}
+              disabled={comparing || !baselineRunId || !candidateRunId}
+            >
+              {comparing ? "Detecting Regressions..." : "Detect Regressions"}
+            </button>
+          </div>
+        )}
+
+        <div className="grid-2">
+          <div>
+            <h4>Saved Regression Reports</h4>
+            {!regressionReports || regressionReports.length === 0 ? (
+              <p className="muted">No regression reports saved yet.</p>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Dataset</th>
+                    <th>Verdict</th>
+                    <th>Delta</th>
+                    <th>Regressed / Recovered</th>
+                    <th>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {regressionReports.map((rep) => (
+                    <tr
+                      key={rep.report_id}
+                      onClick={() => handleSelectReport(rep.report_id)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <td>{rep.dataset_name} (v{rep.dataset_version})</td>
+                      <td><StatusBadge status={rep.verdict} /></td>
+                      <td>{formatDelta(rep.overall_score_delta)}</td>
+                      <td>{rep.regressed_count} / {rep.recovered_count}</td>
+                      <td>{formatDateTime(rep.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div>
+            <h4>Report Details</h4>
+            {!selectedReport ? (
+              <p className="muted">Select or generate a regression report to inspect case classifications.</p>
+            ) : (
+              <div>
+                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+                  <StatusBadge status={selectedReport.verdict} />
+                  <span>Compatibility: <strong>{selectedReport.comparability_status}</strong></span>
+                  <span>Delta: <strong>{formatDelta(selectedReport.overall_score_delta)}</strong></span>
+                </div>
+                {selectedReport.comparability_reasons && selectedReport.comparability_reasons.length > 0 && (
+                  <div className="alert alert-error" style={{ marginBottom: "0.5rem" }}>
+                    {selectedReport.comparability_reasons.join(" ")}
+                  </div>
+                )}
+                <div className="muted" style={{ fontSize: "0.85rem", marginBottom: "0.5rem" }}>
+                  Regressed: {(selectedReport.regressed_cases || []).length} | Recovered:{" "}
+                  {(selectedReport.recovered_cases || []).length} | Unchanged: {selectedReport.unchanged_count} | Inconclusive:{" "}
+                  {selectedReport.inconclusive_count}
+                </div>
+                {(selectedReport.case_comparisons || []).length > 0 && (
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Case</th>
+                        <th>Classification</th>
+                        <th>Base → Cand</th>
+                        <th>Delta</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedReport.case_comparisons.map((c) => (
+                        <tr key={c.case_key}>
+                          <td className="mono">{c.case_key}</td>
+                          <td><StatusBadge status={c.classification} /></td>
+                          <td>{c.baseline_status || "-"} → {c.candidate_status || "-"}</td>
+                          <td>{formatDelta(c.score_delta)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
