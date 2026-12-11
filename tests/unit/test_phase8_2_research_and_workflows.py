@@ -14,6 +14,7 @@ from app.core.safety import SafetyPolicy
 from app.db.models import UserModel
 from app.services.research_service import (
     BaseSearchProvider,
+    ResearchSecurityError,
     ResearchService,
     clean_untrusted_web_text,
     validate_safe_public_url,
@@ -40,33 +41,33 @@ from tests.conftest import MockLLMProvider
 
 class _StubSearchProvider(BaseSearchProvider):
     @property
-    def name(self) -> str:
+    def provider_name(self) -> str:
         return "stub_search"
 
     def search(self, query: str, max_results: int):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).isoformat()
         return [
-            SimpleNamespace(
-                title="Result A",
-                url="https://example.com/a",
-                snippet="Python 3.12 supports faster execution.",
-                retrieved_at=now,
-                relevance_score=0.9,
-            ),
-            SimpleNamespace(
-                title="Result A Duplicate",
-                url="https://example.com/a",
-                snippet="Duplicate URL should be deduplicated.",
-                retrieved_at=now,
-                relevance_score=0.8,
-            ),
-            SimpleNamespace(
-                title="Localhost Unsafe",
-                url="http://127.0.0.1:8000/secret",
-                snippet="Should be filtered or blocked on fetch.",
-                retrieved_at=now,
-                relevance_score=0.5,
-            ),
+            {
+                "title": "Result A",
+                "url": "https://example.com/a",
+                "snippet": "Python 3.12 supports faster execution.",
+                "retrieved_at": now,
+                "relevance_score": 0.9,
+            },
+            {
+                "title": "Result A Duplicate",
+                "url": "https://example.com/a",
+                "snippet": "Duplicate URL should be deduplicated.",
+                "retrieved_at": now,
+                "relevance_score": 0.8,
+            },
+            {
+                "title": "Localhost Unsafe",
+                "url": "http://127.0.0.1:8000/secret",
+                "snippet": "Should be filtered or blocked on fetch.",
+                "retrieved_at": now,
+                "relevance_score": 0.5,
+            },
         ][:max_results]
 
 
@@ -123,16 +124,20 @@ def _create_user(db_session, email: str, username: str) -> UserModel:
 
 
 def test_validate_safe_public_url_blocks_private_and_non_http():
-    assert validate_safe_public_url("http://localhost:8000/api") is False
-    assert validate_safe_public_url("http://127.0.0.1/admin") is False
-    assert validate_safe_public_url("http://169.254.169.254/latest/meta-data/") is False
-    assert validate_safe_public_url("http://10.0.0.5/internal") is False
-    assert validate_safe_public_url("file:///etc/passwd") is False
-    assert validate_safe_public_url("ftp://example.com/file") is False
+    for unsafe_url in (
+        "http://localhost:8000/api",
+        "http://127.0.0.1/admin",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/internal",
+        "file:///etc/passwd",
+        "ftp://example.com/file",
+    ):
+        with pytest.raises(ResearchSecurityError):
+            validate_safe_public_url(unsafe_url)
 
     with patch("app.services.research_service.socket.getaddrinfo") as mock_dns:
         mock_dns.return_value = [(2, 1, 6, "", ("93.184.216.34", 0))]
-        assert validate_safe_public_url("https://example.com/docs") is True
+        assert validate_safe_public_url("https://example.com/docs") == "https://example.com/docs"
 
 
 def test_clean_untrusted_web_text_strips_scripts_and_tags():
@@ -152,7 +157,7 @@ def test_research_service_unconfigured_provider(db_session):
     assert res.status == "unavailable"
     assert res.provider == "none"
     assert res.sources == []
-    assert "not configured" in (res.error_message or "").lower()
+    assert "no search provider is configured" in (res.error_message or "").lower()
 
 
 def test_research_service_deduplicates_and_scopes_to_user(db_session):
@@ -174,13 +179,19 @@ def test_web_research_tool_is_read_only_and_rejects_bad_operation(db_session):
     tool = WebResearchTool(settings=settings)
     assert tool.permission == "read"
 
-    bad = tool.execute({"operation": "post_comment", "query": "test"})
+    missing_user = tool.execute({"operation": "search", "query": "test"})
+    assert missing_user.success is False
+    assert "user_id" in (missing_user.error or "")
+
+    bad = tool.execute({"operation": "post_comment", "query": "test"}, user_id="test-user")
     assert bad.success is False
-    assert "Unsupported operation" in (bad.error or "")
+    assert "Invalid web_research input" in (bad.error or "")
 
 
 def test_workflow_validation_rejects_cycles_and_external_write():
-    registry = ToolRegistry(allowlist=["calculator", "external_api"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["calculator", "external_api"]),
+    )
     registry.register(CalculatorTool())
     registry.register(_ExternalTool())
 
@@ -206,7 +217,9 @@ def test_workflow_service_lifecycle_versioning_rollback_and_isolation(db_session
     user_a = _create_user(db_session, "wa@example.com", "wa")
     user_b = _create_user(db_session, "wb@example.com", "wb")
 
-    registry = ToolRegistry(allowlist=["calculator"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["calculator"]),
+    )
     registry.register(CalculatorTool())
     svc = WorkflowService(db=db_session, tool_registry=registry, settings=Settings())
 
@@ -240,7 +253,7 @@ def test_workflow_service_lifecycle_versioning_rollback_and_isolation(db_session
     # Execute v1
     execution = svc.execute_workflow(wf.id, user_a.id, inputs={})
     assert execution.status == "completed"
-    assert execution.outputs_json["final"]["result"] == 50
+    assert str(execution.outputs_json["final"]) == "50"
 
     # Update to v2
     wf_v2, v2 = svc.update_workflow(
@@ -266,7 +279,9 @@ def test_workflow_service_lifecycle_versioning_rollback_and_isolation(db_session
 
 def test_workflow_engine_pauses_for_hitl_approval(db_session):
     user = _create_user(db_session, "hitl@example.com", "hitl")
-    registry = ToolRegistry(allowlist=["workspace_write"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["workspace_write"]),
+    )
     registry.register(_WriteApprovalTool())
     svc = WorkflowService(db=db_session, tool_registry=registry, settings=Settings())
 
@@ -294,7 +309,9 @@ def test_workflow_engine_pauses_for_hitl_approval(db_session):
 
 
 def test_executor_short_circuits_failed_required_dependency():
-    registry = ToolRegistry(allowlist=["calculator"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["calculator"]),
+    )
     registry.register(CalculatorTool())
     executor = TaskExecutor(tool_registry=registry, llm=MockLLMProvider(), max_tool_calls=5, max_retries=1)
 
@@ -326,7 +343,9 @@ def test_executor_short_circuits_failed_required_dependency():
 
 
 def test_planner_rejects_cyclic_plan_and_falls_back():
-    registry = ToolRegistry(allowlist=["calculator"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["calculator"]),
+    )
     registry.register(CalculatorTool())
     cyclic_llm = MockLLMProvider(
         plan_steps=[

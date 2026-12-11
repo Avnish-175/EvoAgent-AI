@@ -67,10 +67,12 @@ def validate_safe_public_url(url: str, resolve_dns: bool = True) -> str:
 
     # Direct IP literal check
     try:
-        if _is_disallowed_ip(host):
-            raise ResearchSecurityError(f"IP address '{host}' is not a public routable IP.")
+        ip_obj = ipaddress.ip_address(host)
     except ValueError:
-        pass
+        ip_obj = None
+
+    if ip_obj is not None and _is_disallowed_ip(host):
+        raise ResearchSecurityError(f"IP address '{host}' is not a public routable IP.")
 
     if resolve_dns:
         try:

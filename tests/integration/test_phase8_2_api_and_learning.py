@@ -5,7 +5,14 @@ from fastapi.testclient import TestClient
 from app.api.dependencies import get_db
 from app.core.config import Settings
 from app.core.safety import SafetyPolicy
-from app.db.models import EpisodicMemoryModel, LearningProposalModel, TaskModel, UserModel, WorkflowModel
+from app.db.models import (
+    EpisodicMemoryModel,
+    LearningProposalModel,
+    SessionModel,
+    TaskModel,
+    UserModel,
+    WorkflowModel,
+)
 from app.main import app
 from app.services.auth_service import AuthService
 from app.services.learning_service import LearningService
@@ -21,7 +28,7 @@ def _register_and_login(client: TestClient, email: str, username: str) -> dict:
     )
     login_resp = client.post(
         "/api/v1/auth/login",
-        json={"email": email, "password": "StrongPassword123!"},
+        json={"username_or_email": email, "password": "StrongPassword123!"},
     )
     assert login_resp.status_code == 200
     token = login_resp.json()["access_token"]
@@ -95,7 +102,7 @@ def test_research_and_workflow_api_user_isolation(db_session):
         )
         assert exec_resp.status_code == 200
         assert exec_resp.json()["status"] == "completed"
-        assert exec_resp.json()["outputs_json"]["answer"]["result"] == 42
+        assert str(exec_resp.json()["outputs_json"]["answer"]) == "42"
 
         # History endpoint
         hist_resp = client.get(f"/api/v1/workflows/{wf_id}/history", headers=headers_a)
@@ -108,23 +115,28 @@ def test_research_and_workflow_api_user_isolation(db_session):
 def test_workflow_learning_requires_repeated_evidence_and_approval(db_session):
     auth = AuthService(db=db_session, settings=Settings())
     user = auth.register_user("learn_wf@example.com", "learn_wf", "StrongPassword123!")
+    session = SessionModel(user_id=user.id, title="Workflow learning test")
+    db_session.add(session)
+    db_session.flush()
 
     # Seed two validated completed tasks + episodic memories with the same multi-step tool sequence
     for idx in range(2):
         task = TaskModel(
             user_id=user.id,
+            session_id=session.id,
             goal=f"Calculate metrics batch {idx}",
             status="completed",
             plan_json=[
                 {"step_id": 1, "description": "Compute sum", "action_type": "tool", "tool_name": "calculator", "tool_params": {"expression": "2+2"}},
                 {"step_id": 2, "description": "Compute product", "action_type": "tool", "tool_name": "calculator", "tool_params": {"expression": "3*3"}, "depends_on": [1]},
             ],
-            result_summary="Done",
+            final_response="Done",
         )
         db_session.add(task)
         db_session.flush()
         ep = EpisodicMemoryModel(
             task_id=task.id,
+            session_id=session.id,
             user_id=user.id,
             goal=task.goal,
             plan_summary="calculator -> calculator",
@@ -138,6 +150,7 @@ def test_workflow_learning_requires_repeated_evidence_and_approval(db_session):
     # Also seed a failed episode that must be excluded from workflow proposals
     failed_task = TaskModel(
         user_id=user.id,
+        session_id=session.id,
         goal="Failed math run",
         status="failed",
         plan_json=[
@@ -150,6 +163,7 @@ def test_workflow_learning_requires_repeated_evidence_and_approval(db_session):
     db_session.add(
         EpisodicMemoryModel(
             task_id=failed_task.id,
+            session_id=session.id,
             user_id=user.id,
             goal=failed_task.goal,
             outcome="failed",
@@ -158,7 +172,9 @@ def test_workflow_learning_requires_repeated_evidence_and_approval(db_session):
     )
     db_session.commit()
 
-    registry = ToolRegistry(allowlist=["calculator"], safety_policy=SafetyPolicy())
+    registry = ToolRegistry(
+        safety_policy=SafetyPolicy(allowed_tools=["calculator"]),
+    )
     registry.register(CalculatorTool())
     learning_svc = LearningService(
         db=db_session,
