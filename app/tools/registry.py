@@ -13,6 +13,7 @@ from app.tools.base import BaseTool, ToolResult
 from app.tools.calculator import CalculatorTool
 from app.tools.data_analyzer import StructuredDataTool
 from app.tools.document_reader import DocumentReaderTool
+from app.tools.research_tool import WebResearchTool
 from app.tools.workspace_tools import WorkspaceFilesTool, WorkspaceReportWriterTool
 
 logger = get_logger(__name__)
@@ -160,4 +161,5 @@ def build_default_tool_registry(settings: Optional[Settings] = None) -> ToolRegi
         )
     )
     registry.register(WorkspaceReportWriterTool(ws_service))
+    registry.register(WebResearchTool(cfg))
     return registry

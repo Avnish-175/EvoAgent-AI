@@ -8,6 +8,8 @@ const NAV_ITEMS = [
   { to: "/chat", label: "AI Agent Chat" },
   { to: "/approvals", label: "Approvals" },
   { to: "/workspace", label: "Workspace & Tools" },
+  { to: "/research", label: "Research" },
+  { to: "/workflows", label: "Workflows" },
   { to: "/memory", label: "Memory Management" },
   { to: "/history", label: "Task History" },
   { to: "/learning", label: "Learning Center" },

@@ -523,6 +523,97 @@ class AuditLogModel(Base):
     )
 
 
+class ResearchRecordModel(Base):
+    """User-scoped read-only research session record with source provenance."""
+
+    __tablename__ = "research_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    query: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    sources_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, default=list)
+    summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    conflicts_json: Mapped[List[str]] = mapped_column(JSONB, default=list)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class WorkflowModel(Base):
+    """User-owned declarative workflow definition metadata."""
+
+    __tablename__ = "workflows"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    current_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    is_learned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_approved: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    versions: Mapped[List["WorkflowVersionModel"]] = relationship(
+        back_populates="workflow", cascade="all, delete-orphan"
+    )
+    executions: Mapped[List["WorkflowExecutionModel"]] = relationship(
+        back_populates="workflow", cascade="all, delete-orphan"
+    )
+
+
+class WorkflowVersionModel(Base):
+    """Immutable version snapshot of a declarative workflow."""
+
+    __tablename__ = "workflow_versions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    workflow_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workflows.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_version_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    definition_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    rollback_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+    workflow: Mapped["WorkflowModel"] = relationship(back_populates="versions")
+
+
+class WorkflowExecutionModel(Base):
+    """Execution history record for reusable workflows."""
+
+    __tablename__ = "workflow_executions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    workflow_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("workflows.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    workflow_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    inputs_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    step_results_json: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, default=list)
+    outputs_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    workflow: Mapped["WorkflowModel"] = relationship(back_populates="executions")
+
+
 Index(
     "ix_learning_versions_type_key_version",
     LearningVersionModel.artifact_type,

@@ -13,6 +13,8 @@ import { MemoryPage } from "./pages/MemoryPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
+import { ResearchPage } from "./pages/ResearchPage";
+import { WorkflowsPage } from "./pages/WorkflowsPage";
 
 export default function App() {
   return (
@@ -33,6 +35,8 @@ export default function App() {
             <Route path="chat" element={<ChatPage />} />
             <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="workspace" element={<WorkspacePage />} />
+            <Route path="research" element={<ResearchPage />} />
+            <Route path="workflows" element={<WorkflowsPage />} />
             <Route path="memory" element={<MemoryPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="learning" element={<LearningPage />} />

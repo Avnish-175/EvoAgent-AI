@@ -12,17 +12,20 @@ from app.db.models import (
     LearningProposalModel,
     LearningRunModel,
     LearningVersionModel,
+    WorkflowModel,
+    WorkflowVersionModel,
 )
 from app.learning.experience_evaluator import PostgresExperienceEvaluator
 from app.learning.feedback_processor import PostgresFeedbackProcessor
 from app.learning.skill_learner import PostgresSkillLearner
 from app.learning.strategy_optimizer import PostgresStrategyOptimizer
+from app.learning.workflow_learner import WorkflowLearner
 from app.schemas.learning import StrategyMetricsItem
 from app.services.audit_service import AuditService
 
 logger = get_logger(__name__)
 
-SUPPORTED_ARTIFACT_TYPES = {"procedure", "skill", "strategy", "procedural_rule"}
+SUPPORTED_ARTIFACT_TYPES = {"procedure", "skill", "strategy", "procedural_rule", "workflow"}
 
 
 class LearningNotFoundError(Exception):
@@ -42,6 +45,7 @@ class LearningService:
         self._experience_evaluator = PostgresExperienceEvaluator(db)
         self._skill_learner = PostgresSkillLearner(db)
         self._strategy_optimizer = PostgresStrategyOptimizer(db)
+        self._workflow_learner = WorkflowLearner(db)
         self._audit = AuditService(db)
 
     def run_learning_cycle(
@@ -85,10 +89,15 @@ class LearningService:
             exp_score = self._experience_evaluator.evaluate_experience(task_id)
 
             skill_proposals: List[LearningProposalModel] = []
+            workflow_proposals: List[LearningProposalModel] = []
             if exp_score.is_validated_for_learning:
                 skill_proposals = self._skill_learner.discover_and_propose_skills(
                     source_task_id=task_id,
                     source_feedback_id=feedback_id,
+                )
+                workflow_proposals = self._workflow_learner.discover_and_propose_workflows(
+                    user_id=user_id,
+                    source_task_id=task_id,
                 )
 
             strategy_proposals = self._strategy_optimizer.propose_strategy_recommendations(
@@ -96,13 +105,14 @@ class LearningService:
                 source_feedback_id=feedback_id,
             )
 
-            for p in skill_proposals + strategy_proposals:
+            for p in skill_proposals + strategy_proposals + workflow_proposals:
                 if user_id and not p.user_id:
                     p.user_id = user_id
 
             summary = (
                 f"validated={exp_score.is_validated_for_learning}, "
                 f"skill_proposals={len(skill_proposals)}, "
+                f"workflow_proposals={len(workflow_proposals)}, "
                 f"strategy_proposals={len(strategy_proposals)}"
             )
             run_record = LearningRunModel(
@@ -126,7 +136,7 @@ class LearningService:
                 "run_id": run_record.id,
                 "feedback_signal": feedback_signal.model_dump() if feedback_signal else None,
                 "experience_score": exp_score.model_dump(),
-                "proposals_created": len(skill_proposals) + len(strategy_proposals),
+                "proposals_created": len(skill_proposals) + len(strategy_proposals) + len(workflow_proposals),
             }
         except Exception as exc:
             self._db.rollback()
@@ -291,6 +301,33 @@ class LearningService:
             proposal.status = "activated"
             proposal.activated_at = now
             proposal.learning_version_id = version_row.id
+
+            # If activating a learned workflow proposal, materialize it as a private approved WorkflowModel
+            if proposal.artifact_type == "workflow" and proposal.user_id:
+                wf_payload = proposal.payload_json or {}
+                wf = WorkflowModel(
+                    user_id=proposal.user_id,
+                    name=str(wf_payload.get("name") or proposal.artifact_key)[:128],
+                    description=str(wf_payload.get("description") or proposal.description),
+                    current_version=1,
+                    is_active=True,
+                    is_learned=True,
+                    is_approved=True,
+                )
+                self._db.add(wf)
+                self._db.flush()
+                self._db.add(
+                    WorkflowVersionModel(
+                        workflow_id=wf.id,
+                        version=1,
+                        definition_json={
+                            "steps": wf_payload.get("steps", []),
+                            "input_schema": {},
+                            "output_mapping": {},
+                        },
+                        is_active=True,
+                    )
+                )
 
             self._db.commit()
             self._db.refresh(proposal)

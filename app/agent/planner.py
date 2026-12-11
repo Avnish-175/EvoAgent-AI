@@ -136,6 +136,8 @@ class TaskPlanner:
                 continue
 
             validated_steps: List[PlanStep] = []
+            tools_by_name = {t["name"]: t for t in available_tools if "name" in t}
+            seen_ids: Set[int] = set()
             for idx, item in enumerate(parsed["steps"][: self._max_steps], start=1):
                 if not isinstance(item, dict):
                     continue
@@ -143,6 +145,11 @@ class TaskPlanner:
                     raw_action = item.get("action_type", "reasoning")
                     action_type = raw_action if raw_action in ("reasoning", "tool") else "reasoning"
                     tool_name = item.get("tool_name") if action_type == "tool" else None
+                    tool_params = (
+                        item.get("tool_params")
+                        if isinstance(item.get("tool_params"), dict)
+                        else {}
+                    )
 
                     # Reject unregistered tools invented by the LLM
                     if action_type == "tool" and tool_name not in allowed_tool_names:
@@ -151,17 +158,36 @@ class TaskPlanner:
                         )
                         continue
 
+                    # Validate operation against tool's supported_operations if specified
+                    if action_type == "tool" and tool_name in tools_by_name:
+                        supported_ops = tools_by_name[tool_name].get("supported_operations") or []
+                        op_val = tool_params.get("operation")
+                        if supported_ops and op_val and op_val not in supported_ops:
+                            logger.warning(
+                                "Planner proposed unsupported operation '%s' for '%s'; rejecting step.",
+                                op_val,
+                                tool_name,
+                            )
+                            continue
+
+                    raw_deps = item.get("depends_on") if isinstance(item.get("depends_on"), list) else []
+                    valid_deps = [
+                        int(d) for d in raw_deps
+                        if isinstance(d, int) and d in seen_ids and d < idx
+                    ]
+
                     step = PlanStep(
                         step_id=idx,
                         description=str(item.get("description") or f"Step {idx}"),
                         objective=str(item.get("objective")) if item.get("objective") else None,
                         action_type=action_type,
                         tool_name=tool_name,
-                        tool_params=item.get("tool_params")
-                        if isinstance(item.get("tool_params"), dict)
-                        else {},
+                        tool_params=tool_params,
+                        depends_on=valid_deps,
+                        required=bool(item.get("required", True)),
                     )
                     validated_steps.append(step)
+                    seen_ids.add(idx)
                 except ValidationError:
                     continue
 

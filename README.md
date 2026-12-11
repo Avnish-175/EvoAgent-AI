@@ -65,6 +65,18 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - `workspace_report_writer` (`internal_write`, approval-gated): exports new `.md`/`.txt`/`.json`/`.csv` reports with CSV formula-injection sanitization and no-overwrite/no-delete enforcement.
 - **Workspace API & UI (`/api/v1/workspace/*`, `WorkspacePage.jsx`)**: Authenticated file listing, plain-text document preview, search, CSV/JSON summary, and registered tool inspection.
 
+## Phase 8.2: Controlled Web Research, Reusable Workflows & Multi-Step Orchestration
+
+- **Controlled Web Research (`app/tools/research_tool.py`, `app/services/research_service.py`)**:
+  - `web_research` (`read`): provider-abstracted search (`RESEARCH_PROVIDER=none|http_json`) with explicit unavailability reporting when unconfigured, SSRF/private-IP/non-HTTP URL rejection, bounded extraction, deduplication, conflict caveats, and user-scoped `research_records` provenance.
+- **Multi-Step DAG Orchestration (`app/agent/state.py`, `app/agent/planner.py`, `app/agent/executor.py`)**:
+  - Supports step `depends_on` and `required` flags, DAG cycle validation, tool/operation allowlist checks, `AGENT_MAX_TOOL_CALLS` / `AGENT_MAX_RETRIES`, and short-circuiting dependent steps when a required upstream step fails.
+- **Declarative Reusable Workflows (`app/workflows/`, `app/services/workflow_service.py`)**:
+  - User-owned, versioned, declarative workflows (`workflows`, `workflow_versions`, `workflow_executions`) with DAG validation, version rollback, and HITL `ApprovalService` pause support (`external_write` and `high_impact` remain prohibited).
+- **Workflow Learning (`app/learning/workflow_learner.py`, `app/services/learning_service.py`)**:
+  - Proposes `artifact_type="workflow"` in `pending` state from repeated validated completed episodes (`WORKFLOW_MIN_EVIDENCE_EPISODES`), requiring explicit approval and activation before materializing a private `WorkflowModel`.
+- **Research & Workflows API & UI (`/api/v1/research/*`, `/api/v1/workflows/*`, `ResearchPage.jsx`, `WorkflowsPage.jsx`)**: Authenticated research history/provenance inspection and workflow creation, execution, history, and version rollback.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

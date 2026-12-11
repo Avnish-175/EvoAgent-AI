@@ -14,6 +14,8 @@ class PlanStep(BaseModel):
     action_type: Literal["reasoning", "tool"] = "reasoning"
     tool_name: Optional[str] = None
     tool_params: Dict[str, Any] = Field(default_factory=dict)
+    depends_on: List[int] = Field(default_factory=list)
+    required: bool = True
 
 
 class StepExecutionRecord(BaseModel):
@@ -27,6 +29,8 @@ class StepExecutionRecord(BaseModel):
     output: Any = None
     error: Optional[str] = None
     requires_approval: bool = False
+    skipped: bool = False
+    duration_ms: Optional[float] = None
 
 
 class EvaluationResult(BaseModel):

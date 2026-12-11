@@ -99,7 +99,7 @@ class Settings(BaseSettings):
     agent_max_evaluation_attempts: int = Field(default=1, ge=1, le=3)
     agent_max_iterations: int = Field(default=10)
     tool_allowlist: str = Field(
-        default="calculator,workspace_files,document_reader,data_analyzer,workspace_report_writer"
+        default="calculator,workspace_files,document_reader,data_analyzer,workspace_report_writer,web_research"
     )
     tool_execution_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
     require_approval_for_external_actions: bool = Field(default=True)
@@ -110,6 +110,20 @@ class Settings(BaseSettings):
     workspace_max_pdf_pages: int = Field(default=30, ge=1, le=200)
     workspace_max_csv_rows: int = Field(default=5000, ge=10, le=50000)
     workspace_max_csv_cols: int = Field(default=50, ge=1, le=200)
+
+    # Phase 8.2: Controlled Research & Reusable Workflows
+    research_provider: str = Field(default="none")  # none | custom_json
+    research_provider_url: str = Field(default="")
+    research_api_key: str = Field(default="")
+    research_max_results: int = Field(default=5, ge=1, le=20)
+    research_max_content_chars: int = Field(default=3000, ge=200, le=12000)
+    research_timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    research_max_budget_requests: int = Field(default=5, ge=1, le=20)
+
+    workflow_max_steps: int = Field(default=8, ge=1, le=20)
+    workflow_max_tool_calls: int = Field(default=12, ge=1, le=30)
+    workflow_max_retries: int = Field(default=1, ge=0, le=3)
+    workflow_max_duration_seconds: float = Field(default=60.0, ge=5.0, le=300.0)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

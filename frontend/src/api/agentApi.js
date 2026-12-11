@@ -319,4 +319,69 @@ export const agentApi = {
     });
     return data;
   },
+
+  runResearchSearch: async (query, maxResults = 5, fetchPages = false) => {
+    const { data } = await apiClient.post("/research/search", {
+      query,
+      max_results: maxResults,
+      fetch_pages: fetchPages,
+    });
+    return data;
+  },
+
+  getResearchHistory: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/research/history", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  getResearchRecord: async (researchId) => {
+    const { data } = await apiClient.get(`/research/${researchId}`);
+    return data;
+  },
+
+  listWorkflows: async (limit = 25, offset = 0) => {
+    const { data } = await apiClient.get("/workflows", {
+      params: { limit, offset },
+    });
+    return data;
+  },
+
+  createWorkflow: async (payload) => {
+    const { data } = await apiClient.post("/workflows", payload);
+    return data;
+  },
+
+  getWorkflow: async (workflowId) => {
+    const { data } = await apiClient.get(`/workflows/${workflowId}`);
+    return data;
+  },
+
+  updateWorkflow: async (workflowId, payload) => {
+    const { data } = await apiClient.put(`/workflows/${workflowId}`, payload);
+    return data;
+  },
+
+  executeWorkflow: async (workflowId, inputs = {}) => {
+    const { data } = await apiClient.post(`/workflows/${workflowId}/execute`, {
+      inputs,
+    });
+    return data;
+  },
+
+  getWorkflowHistory: async (workflowId, limit = 25) => {
+    const { data } = await apiClient.get(`/workflows/${workflowId}/history`, {
+      params: { limit },
+    });
+    return data;
+  },
+
+  rollbackWorkflow: async (workflowId, targetVersion = null, reason = "Manual workflow rollback") => {
+    const { data } = await apiClient.post(`/workflows/${workflowId}/rollback`, {
+      target_version: targetVersion,
+      reason,
+    });
+    return data;
+  },
 };

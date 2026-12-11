@@ -20,7 +20,9 @@ from app.services.approval_service import ApprovalService
 from app.services.audit_service import AuditService
 from app.services.auth_service import AuthError, AuthService
 from app.services.learning_service import LearningService
+from app.services.research_service import ResearchService
 from app.services.task_service import TaskService
+from app.services.workflow_service import WorkflowService
 from app.services.workspace_service import WorkspaceService
 from app.tools.registry import ToolRegistry, build_default_tool_registry
 
@@ -139,6 +141,23 @@ def get_task_service(
         procedural_memory=procedural_memory,
         learning_service=learning_service,
     )
+
+
+def get_research_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ResearchService:
+    """Provide a request-scoped ResearchService."""
+    return ResearchService(db=db, settings=settings)
+
+
+def get_workflow_service(
+    db: Session = Depends(get_db),
+    tool_registry: ToolRegistry = Depends(get_tool_registry),
+    settings: Settings = Depends(get_settings),
+) -> WorkflowService:
+    """Provide a request-scoped WorkflowService."""
+    return WorkflowService(db=db, tool_registry=tool_registry, settings=settings)
 
 
 def extract_request_token(
