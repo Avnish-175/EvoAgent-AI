@@ -22,6 +22,7 @@ class ToolRegistry:
         """Register a tool only if it is in the configured allowlist."""
         decision = self._safety.check_tool_execution(
             tool_name=tool.name,
+            permission=tool.permission,
             is_external=False,
             approved=True,
         )
@@ -56,6 +57,7 @@ class ToolRegistry:
 
         decision = self._safety.check_tool_execution(
             tool_name=tool_name,
+            permission=tool.permission,
             is_external=tool.is_external,
             approved=approved,
         )

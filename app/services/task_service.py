@@ -7,7 +7,11 @@ import uuid
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.agent.evaluator import ResultEvaluator
+from app.agent.executor import TaskExecutor
 from app.agent.orchestrator import AgentOrchestrator
+from app.agent.reflection import ReflectionComponent
+from app.agent.state import StepExecutionRecord
 from app.core.config import Settings
 from app.core.logging import get_logger
 from app.db.models import (
@@ -16,6 +20,7 @@ from app.db.models import (
     FeedbackModel,
     SessionModel,
     TaskModel,
+    ToolApprovalModel,
 )
 from app.llm.factory import get_llm_provider
 from app.memory.base import MemoryItem, MemoryQuery
@@ -24,7 +29,9 @@ from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
 from app.schemas.feedback import FeedbackCreateRequest
+from app.services.approval_service import ApprovalService
 from app.services.learning_service import LearningService
+from app.tools.base import ToolResult
 from app.tools.registry import ToolRegistry
 
 logger = get_logger(__name__)
@@ -350,16 +357,32 @@ class TaskService:
             self._db.commit()
             self._db.refresh(task)
 
+            # Create durable human-in-the-loop approval request if paused
+            pending_step = final_state.get("pending_approval_step")
+            if task.status == "awaiting_approval" and pending_step and task.user_id:
+                ApprovalService(self._db, self._tools).create_approval_request(
+                    user_id=task.user_id,
+                    task_id=task.id,
+                    session_id=task.session_id,
+                    step_id=pending_step.get("step_id"),
+                    tool_name=pending_step.get("tool_name") or "",
+                    action_description=pending_step.get("description") or task.goal,
+                    arguments=pending_step.get("tool_params") or {},
+                    expires_minutes=self._settings.approval_expiration_minutes,
+                    idempotency_key=f"task:{task.id}:step:{pending_step.get('step_id')}",
+                )
+
             # Persist post-execution episodic, procedural, and semantic updates
             self._persist_post_execution_memory(task, reused_keys)
 
             # Run optional, idempotent learning cycle (never blocks task execution)
-            try:
-                self._learning_service.run_learning_cycle(
-                    task_id=task.id, user_id=task.user_id
-                )
-            except Exception as learn_exc:
-                logger.warning("Post-task learning cycle failed for %s: %s", task.id, learn_exc)
+            if task.status in ("completed", "failed"):
+                try:
+                    self._learning_service.run_learning_cycle(
+                        task_id=task.id, user_id=task.user_id
+                    )
+                except Exception as learn_exc:
+                    logger.warning("Post-task learning cycle failed for %s: %s", task.id, learn_exc)
 
             return task
 
@@ -470,3 +493,77 @@ class TaskService:
             )
 
         return feedback
+
+    def resume_after_approval(
+        self,
+        approval: ToolApprovalModel,
+        tool_result: ToolResult,
+    ) -> Optional[TaskModel]:
+        """Resume a paused task after an approved external/high-impact tool executes."""
+        if not approval.task_id:
+            return None
+
+        task = self.get_task(approval.task_id, user_id=approval.user_id)
+        llm = get_llm_provider(settings=self._settings, model_override=task.model_used)
+        executor = TaskExecutor(llm=llm, tool_registry=self._tools)
+        evaluator = ResultEvaluator(llm=llm)
+        reflection_comp = ReflectionComponent(llm=llm)
+
+        record = StepExecutionRecord(
+            step_id=approval.step_id or 1,
+            description=approval.action_description,
+            action_type="tool",
+            tool_name=approval.tool_name,
+            success=tool_result.success,
+            output=tool_result.output,
+            error=tool_result.error,
+            requires_approval=False,
+        )
+
+        existing_logs = self.get_execution_history(task.id, user_id=task.user_id)
+        next_idx = (existing_logs[-1].step_index + 1) if existing_logs else 0
+
+        self._db.add(
+            ExecutionLogModel(
+                user_id=task.user_id,
+                task_id=task.id,
+                step_index=next_idx,
+                phase="tool_call",
+                status="success" if tool_result.success else "failed",
+                summary=f"Approved step {record.step_id}: {approval.tool_name}",
+                details_json=record.model_dump(),
+            )
+        )
+
+        final_response = executor.synthesize_final_response(task.goal, [record])
+        evaluation = evaluator.evaluate(task.goal, [record], final_response)
+        reflection = reflection_comp.reflect(task.goal, [record], evaluation)
+
+        task.final_response = final_response
+        task.evaluation_json = evaluation.model_dump()
+        task.reflection_json = reflection.model_dump()
+        task.status = "completed" if evaluation.task_succeeded else "failed"
+        task.error_message = "; ".join(evaluation.issues) if not evaluation.task_succeeded else None
+        task.completed_at = datetime.now(timezone.utc)
+
+        self._db.add(
+            ConversationMessageModel(
+                user_id=task.user_id,
+                session_id=task.session_id,
+                role="assistant",
+                content=final_response,
+                task_id=task.id,
+            )
+        )
+        self._db.commit()
+        self._db.refresh(task)
+
+        self._persist_post_execution_memory(task, [])
+        try:
+            self._learning_service.run_learning_cycle(
+                task_id=task.id, user_id=task.user_id
+            )
+        except Exception as learn_exc:
+            logger.warning("Post-approval learning cycle failed for %s: %s", task.id, learn_exc)
+
+        return task

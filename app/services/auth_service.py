@@ -16,6 +16,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.models import RevokedTokenModel, UserModel
+from app.services.audit_service import AuditService
 
 logger = get_logger(__name__)
 
@@ -44,6 +45,7 @@ class AuthService:
     def __init__(self, db: Session, settings: Settings) -> None:
         self._db = db
         self._settings = settings
+        self._audit = AuditService(db)
 
     def register_user(self, email: str, username: str, password: str) -> UserModel:
         norm_email = email.strip().lower()
@@ -122,6 +124,15 @@ class AuthService:
                     user.id,
                 )
             self._db.commit()
+            self._audit.record_event(
+                event_type="auth.login.failed",
+                resource_type="user",
+                resource_id=user.id,
+                action="login",
+                outcome="failure",
+                actor_user_id=user.id,
+                metadata={"locked": bool(user.locked_until)},
+            )
             raise AuthError("Invalid credentials.")
 
         user.failed_login_attempts = 0
@@ -213,6 +224,14 @@ class AuthService:
         user.is_active = is_active
         self._db.commit()
         self._db.refresh(user)
+        self._audit.record_event(
+            event_type="user.status.updated",
+            resource_type="user",
+            resource_id=user.id,
+            action="update_status",
+            outcome="success",
+            metadata={"is_active": is_active},
+        )
         logger.info("Updated user active status: user_id=%s is_active=%s", user.id, is_active)
         return user
 
@@ -225,5 +244,13 @@ class AuthService:
         user.role = role
         self._db.commit()
         self._db.refresh(user)
+        self._audit.record_event(
+            event_type="user.role.updated",
+            resource_type="user",
+            resource_id=user.id,
+            action="update_role",
+            outcome="success",
+            metadata={"new_role": role},
+        )
         logger.info("Updated user role: user_id=%s role=%s", user.id, role)
         return user

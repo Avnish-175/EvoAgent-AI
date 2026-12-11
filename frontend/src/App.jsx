@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { AgentProvider } from "./context/AgentContext";
 import { MainLayout } from "./layouts/MainLayout";
+import { ApprovalsPage } from "./pages/ApprovalsPage";
 import { ChatPage } from "./pages/ChatPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { HistoryPage } from "./pages/HistoryPage";
@@ -29,6 +30,7 @@ export default function App() {
           >
             <Route index element={<DashboardPage />} />
             <Route path="chat" element={<ChatPage />} />
+            <Route path="approvals" element={<ApprovalsPage />} />
             <Route path="memory" element={<MemoryPage />} />
             <Route path="history" element={<HistoryPage />} />
             <Route path="learning" element={<LearningPage />} />

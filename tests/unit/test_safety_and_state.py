@@ -105,7 +105,7 @@ def test_safety_policy_and_calculator_block_unsafe_execution():
     assert policy.check_tool_execution("arbitrary_python_exec").allowed is False
     assert policy.check_tool_execution("self_source_modification").allowed is False
     assert policy.check_tool_execution("unknown_tool").allowed is False
-    assert policy.check_tool_execution("calculator").allowed is True
+    assert policy.check_tool_execution("calculator", permission="read").allowed is True
 
     calc = CalculatorTool()
     ok = calc.execute({"expression": "(10 + 5) * 2"})

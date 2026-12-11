@@ -15,6 +15,7 @@ Application startup (`app/main.py`) does **not** run `Base.metadata.create_all()
   - `0002_phase3_learning_schema`: Safely adds Phase 3 columns (`proposal_id`, `status`, `approved_by`, `approved_at`, `activated_at`, `updated_at`) to `learning_versions` and creates `learning_proposals` and `learning_runs` if missing.
   - `0003_phase5_scheduled_learning`: Adds Phase 5 tables (`scheduled_jobs`, `background_jobs`, `consolidated_knowledge`, `strategy_snapshots`) and indexes if missing.
   - `0004_phase6_auth_rbac_isolation`: Adds `users` and `revoked_tokens` tables, nullable `user_id` ownership foreign keys across user-owned tables, and `is_global` flags on `learning_versions` and `consolidated_knowledge`.
+  - `0005_phase6_approvals_audit`: Adds `tool_approvals` and `audit_logs` tables with foreign keys, `argument_hash` / `idempotency_key` indexes, and `JSONB` metadata.
 
 ### Legacy Single-User Data Adoption (Phase 6.1)
 

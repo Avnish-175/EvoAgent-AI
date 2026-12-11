@@ -243,4 +243,44 @@ export const agentApi = {
     });
     return data;
   },
+
+  listPendingApprovals: async (limit = 25) => {
+    const { data } = await apiClient.get("/approvals/pending", {
+      params: { limit },
+    });
+    return data;
+  },
+
+  listApprovalHistory: async (limit = 25) => {
+    const { data } = await apiClient.get("/approvals/history", {
+      params: { limit },
+    });
+    return data;
+  },
+
+  approveToolRequest: async (approvalId, notes = "") => {
+    const { data } = await apiClient.post(`/approvals/${approvalId}/approve`, {
+      notes: notes || null,
+    });
+    return data;
+  },
+
+  rejectToolRequest: async (approvalId, notes = "") => {
+    const { data } = await apiClient.post(`/approvals/${approvalId}/reject`, {
+      notes: notes || null,
+    });
+    return data;
+  },
+
+  cancelToolRequest: async (approvalId) => {
+    const { data } = await apiClient.post(`/approvals/${approvalId}/cancel`);
+    return data;
+  },
+
+  listAuditLogs: async (limit = 50) => {
+    const { data } = await apiClient.get("/approvals/audit", {
+      params: { limit },
+    });
+    return data;
+  },
 };

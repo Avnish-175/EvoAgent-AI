@@ -456,6 +456,73 @@ class StrategySnapshotModel(Base):
     )
 
 
+class ToolApprovalModel(Base):
+    """Durable human-in-the-loop approval request for external or high-impact tool actions."""
+
+    __tablename__ = "tool_approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    task_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("tasks.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    session_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("agent_sessions.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    step_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    tool_name: Mapped[str] = mapped_column(String(128), index=True, nullable=False)
+    permission_category: Mapped[str] = mapped_column(String(32), nullable=False)
+    action_description: Mapped[str] = mapped_column(Text, nullable=False)
+    arguments_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    argument_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(32), default="pending", index=True, nullable=False
+    )  # pending | approved | rejected | expired | executing | executed | failed | cancelled
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(128), unique=True, index=True, nullable=True
+    )
+    idempotent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewer_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    review_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    execution_result_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class AuditLogModel(Base):
+    """Immutable security and operational audit trail preserved across deletions."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    actor_user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    resource_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(
+        String(32), index=True, nullable=False
+    )  # success | failure | denied
+    correlation_id: Mapped[Optional[str]] = mapped_column(String(64), index=True, nullable=True)
+    metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, index=True
+    )
+
+
 Index(
     "ix_learning_versions_type_key_version",
     LearningVersionModel.artifact_type,

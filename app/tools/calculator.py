@@ -102,7 +102,9 @@ class CalculatorTool(BaseTool):
         "Evaluate mathematical expressions safely using arithmetic (+, -, *, /, //, %, **) "
         "and basic math functions (sqrt, abs, round, sin, cos, tan, log, log10, exp, ceil, floor)."
     )
+    permission = "read"
     is_external = False
+    idempotent = True
     input_schema = {
         "type": "object",
         "properties": {

@@ -66,4 +66,5 @@ class AgentGraphState(TypedDict, total=False):
     reflection: Dict[str, Any]
     execution_logs: List[Dict[str, Any]]
     status: str  # running | completed | failed | awaiting_approval
+    pending_approval_step: Optional[Dict[str, Any]]
     error_message: Optional[str]

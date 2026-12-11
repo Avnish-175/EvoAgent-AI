@@ -41,6 +41,14 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - `admin`: Full operator permissions plus user account management (`GET /api/v1/auth/users`, `PATCH /users/{id}/status`, `PATCH /users/{id}/role`).
 - **Legacy Data Adoption**: Existing single-user rows have `user_id = NULL` after migration `0004_phase6_auth_rbac_isolation` and are not exposed to arbitrary users. Administrators can inspect and assign legacy rows explicitly in PostgreSQL.
 
+## Phase 6.2: Human-in-the-Loop Approvals & Audit Trails
+
+- **Tool Permission Classification (`app/core/safety.py`, `app/tools/base.py`)**: Tools declare `read`, `internal_write`, `external_write`, or `high_impact`. Unknown tools/permissions are denied by default; `external_write` and `high_impact` always require explicit approval.
+- **Durable Approval Lifecycle (`app/services/approval_service.py`, `app/api/routes/approvals.py`)**:
+  - When `AgentOrchestrator` encounters a tool requiring approval, execution pauses (`status="awaiting_approval"`) and creates a `ToolApprovalModel` bound by a SHA-256 `argument_hash` and `expires_at`.
+  - Approving via `POST /api/v1/approvals/{id}/approve` revalidates ownership, expiration, tool registration, and argument hash, claims the row atomically (`status="executing"`), executes the tool once, and resumes the paused task.
+- **Immutable Audit Trail (`app/services/audit_service.py`)**: Persists `audit_logs` with recursive secret scrubbing for auth failures, role/status changes, approvals, tool executions, learning activations/rollbacks, and scheduler actions.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

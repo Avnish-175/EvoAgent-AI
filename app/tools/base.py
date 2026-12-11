@@ -21,7 +21,9 @@ class BaseTool(ABC):
 
     name: str
     description: str
+    permission: str = "read"  # read | internal_write | external_write | high_impact
     is_external: bool = False
+    idempotent: bool = False
     input_schema: Dict[str, Any] = {}
 
     @abstractmethod
@@ -33,6 +35,8 @@ class BaseTool(ABC):
         return {
             "name": self.name,
             "description": self.description,
+            "permission": self.permission,
             "is_external": self.is_external,
+            "idempotent": self.idempotent,
             "input_schema": self.input_schema,
         }

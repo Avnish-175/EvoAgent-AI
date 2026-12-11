@@ -7,12 +7,14 @@ from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import (
+    get_audit_service,
     get_current_user,
     get_job_manager,
     get_learning_service,
     get_scheduled_learning_service,
     require_operator_auth,
 )
+from app.services.audit_service import AuditService
 from app.db.models import ConsolidatedKnowledgeModel, UserModel
 from app.db.session import get_db
 from app.learning.job_manager import (
@@ -319,8 +321,9 @@ def get_scheduler_config(
 @router.put("/scheduler/config", response_model=SchedulerConfigResponse)
 def update_scheduler_config(
     payload: SchedulerConfigUpdateRequest,
-    _auth: Optional[UserModel] = Depends(require_operator_auth),
+    operator_user: Optional[UserModel] = Depends(require_operator_auth),
     scheduler: ScheduledLearningService = Depends(get_scheduled_learning_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> SchedulerConfigResponse:
     """Update scheduler configuration (operator/admin or OPERATOR_API_KEY)."""
     sched = scheduler.update_config(
@@ -329,6 +332,15 @@ def update_scheduler_config(
         batch_size=payload.batch_size,
         lookback_days=payload.lookback_days,
         consolidation_enabled=payload.consolidation_enabled,
+    )
+    audit.record_event(
+        event_type="scheduler.config.updated",
+        resource_type="scheduled_job",
+        resource_id=sched.id,
+        action="update_config",
+        outcome="success",
+        actor_user_id=operator_user.id if operator_user else None,
+        metadata={"enabled": sched.enabled, "interval_hours": sched.interval_hours},
     )
     return SchedulerConfigResponse(
         job_key=sched.job_key,
@@ -342,11 +354,21 @@ def update_scheduler_config(
 
 @router.post("/scheduler/trigger")
 def trigger_scheduled_learning(
-    _auth: Optional[UserModel] = Depends(require_operator_auth),
+    operator_user: Optional[UserModel] = Depends(require_operator_auth),
     scheduler: ScheduledLearningService = Depends(get_scheduled_learning_service),
+    audit: AuditService = Depends(get_audit_service),
 ) -> Dict[str, Any]:
     """Manually trigger a bounded scheduled learning cycle (operator/admin or OPERATOR_API_KEY)."""
-    return scheduler.run_scheduled_cycle(trigger_source="manual", force=True)
+    res = scheduler.run_scheduled_cycle(trigger_source="manual", force=True)
+    audit.record_event(
+        event_type="scheduler.triggered",
+        resource_type="scheduled_job",
+        resource_id=res.get("job_id"),
+        action="trigger",
+        outcome="success" if not res.get("error") else "failure",
+        actor_user_id=operator_user.id if operator_user else None,
+    )
+    return res
 
 
 @router.get("/scheduler/runs", response_model=BackgroundJobListResponse)

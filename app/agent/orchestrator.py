@@ -55,7 +55,14 @@ class AgentOrchestrator:
                 "end": END,
             },
         )
-        workflow.add_edge("execute", "evaluate")
+        workflow.add_conditional_edges(
+            "execute",
+            self._route_after_execute,
+            {
+                "evaluate": "evaluate",
+                "pause": END,
+            },
+        )
         workflow.add_edge("evaluate", "reflect")
         workflow.add_edge("reflect", END)
 
@@ -65,6 +72,11 @@ class AgentOrchestrator:
         if state.get("status") == "failed":
             return "end"
         return "execute"
+
+    def _route_after_execute(self, state: AgentGraphState) -> str:
+        if state.get("status") == "awaiting_approval":
+            return "pause"
+        return "evaluate"
 
     def _plan_node(self, state: AgentGraphState) -> Dict[str, Any]:
         logs = list(state.get("execution_logs", []))
@@ -129,17 +141,38 @@ class AgentOrchestrator:
                 }
             )
 
-        awaiting_approval = any(r.requires_approval for r in records)
+        awaiting_step = next((r for r in records if r.requires_approval), None)
+        if awaiting_step is not None:
+            plan_step = next(
+                (p for p in plan_steps if p.step_id == awaiting_step.step_id), None
+            )
+            pending_payload = {
+                "step_id": awaiting_step.step_id,
+                "tool_name": awaiting_step.tool_name,
+                "tool_params": plan_step.tool_params if plan_step else {},
+                "description": awaiting_step.description,
+            }
+            return {
+                "step_results": [r.model_dump() for r in records],
+                "final_response": (
+                    f"Paused: action '{awaiting_step.tool_name}' requires human approval "
+                    "before execution."
+                ),
+                "status": "awaiting_approval",
+                "pending_approval_step": pending_payload,
+                "execution_logs": logs,
+            }
+
         final_response = self._executor.synthesize_final_response(
             goal=state["goal"],
             records=records,
         )
 
-        next_status = "awaiting_approval" if awaiting_approval else state.get("status", "running")
         return {
             "step_results": [r.model_dump() for r in records],
             "final_response": final_response,
-            "status": next_status,
+            "status": state.get("status", "running"),
+            "pending_approval_step": None,
             "execution_logs": logs,
         }
 

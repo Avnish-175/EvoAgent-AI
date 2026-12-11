@@ -16,6 +16,8 @@ from app.memory.episodic import PostgresEpisodicMemory
 from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
+from app.services.approval_service import ApprovalService
+from app.services.audit_service import AuditService
 from app.services.auth_service import AuthError, AuthService
 from app.services.learning_service import LearningService
 from app.services.task_service import TaskService
@@ -57,6 +59,19 @@ def get_procedural_memory(db: Session = Depends(get_db)) -> PostgresProceduralMe
 def get_learning_service(db: Session = Depends(get_db)) -> LearningService:
     """Provide a request-scoped LearningService."""
     return LearningService(db=db)
+
+
+def get_audit_service(db: Session = Depends(get_db)) -> AuditService:
+    """Provide a request-scoped AuditService."""
+    return AuditService(db=db)
+
+
+def get_approval_service(
+    db: Session = Depends(get_db),
+    tool_registry: ToolRegistry = Depends(get_tool_registry),
+) -> ApprovalService:
+    """Provide a request-scoped ApprovalService."""
+    return ApprovalService(db=db, tool_registry=tool_registry)
 
 
 def get_auth_service(

@@ -6,6 +6,7 @@ import { useAgentContext } from "../context/AgentContext";
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", end: true },
   { to: "/chat", label: "AI Agent Chat" },
+  { to: "/approvals", label: "Approvals" },
   { to: "/memory", label: "Memory Management" },
   { to: "/history", label: "Task History" },
   { to: "/learning", label: "Learning Center" },

@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     auth_cookie_secure: bool = Field(default=False)
     auth_max_failed_attempts: int = Field(default=5, ge=3, le=20)
     auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+    approval_expiration_minutes: int = Field(default=30, ge=1, le=1440)
 
     # LLM Provider
     llm_provider: str = Field(default="ollama")

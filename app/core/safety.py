@@ -1,4 +1,4 @@
-"""Safety guardrails and balanced autonomy policy enforcement."""
+"""Safety guardrails, tool permission classification, and balanced autonomy policy."""
 
 from dataclasses import dataclass
 from typing import Iterable, Set
@@ -14,6 +14,18 @@ BLOCKED_CAPABILITIES: Set[str] = {
     "self_source_modification",
 }
 
+VALID_TOOL_PERMISSIONS: Set[str] = {
+    "read",
+    "internal_write",
+    "external_write",
+    "high_impact",
+}
+
+APPROVAL_REQUIRED_PERMISSIONS: Set[str] = {
+    "external_write",
+    "high_impact",
+}
+
 
 @dataclass(frozen=True)
 class SafetyDecision:
@@ -22,14 +34,15 @@ class SafetyDecision:
     allowed: bool
     requires_approval: bool
     reason: str
+    permission: str = "unknown"
 
 
 class SafetyPolicy:
-    """Enforces balanced autonomy:
-    - Internal reasoning and memory operations are automatic.
-    - Only explicitly allowlisted tools may execute.
-    - External actions require explicit approval when configured.
-    - Unrestricted shell, arbitrary code execution, and source modification are forbidden.
+    """Enforces balanced autonomy with explicit permission classification:
+    - read / internal_write: permitted automatically if in explicit allowlist.
+    - external_write / high_impact: always require explicit server-side approval.
+    - Unknown tools or unknown permissions: denied by default.
+    - Unrestricted shell, arbitrary Python execution, and source modification: permanently blocked.
     """
 
     def __init__(
@@ -43,6 +56,7 @@ class SafetyPolicy:
     def check_tool_execution(
         self,
         tool_name: str,
+        permission: str = "unknown",
         is_external: bool = False,
         approved: bool = False,
     ) -> SafetyDecision:
@@ -52,6 +66,7 @@ class SafetyPolicy:
             return SafetyDecision(
                 allowed=False,
                 requires_approval=False,
+                permission=permission,
                 reason=f"Capability '{tool_name}' is permanently prohibited by safety policy.",
             )
 
@@ -60,20 +75,39 @@ class SafetyPolicy:
             return SafetyDecision(
                 allowed=False,
                 requires_approval=False,
+                permission=permission,
                 reason=f"Tool '{tool_name}' is not in the configured allowlist.",
             )
 
-        if is_external and self._require_approval_for_external and not approved:
-            logger.info("External tool '%s' requires user approval.", tool_name)
+        if permission not in VALID_TOOL_PERMISSIONS:
+            logger.warning("Tool '%s' has unknown permission '%s'; denying.", tool_name, permission)
+            return SafetyDecision(
+                allowed=False,
+                requires_approval=False,
+                permission=permission,
+                reason=f"Tool '{tool_name}' has unrecognized permission '{permission}'.",
+            )
+
+        needs_approval = (permission in APPROVAL_REQUIRED_PERMISSIONS) or (
+            is_external and self._require_approval_for_external
+        )
+        if needs_approval and not approved:
+            logger.info(
+                "Tool '%s' (permission=%s) requires explicit human approval.",
+                tool_name,
+                permission,
+            )
             return SafetyDecision(
                 allowed=False,
                 requires_approval=True,
-                reason=f"External action '{tool_name}' requires explicit user approval.",
+                permission=permission,
+                reason=f"Action '{tool_name}' ({permission}) requires explicit user approval.",
             )
 
         return SafetyDecision(
             allowed=True,
             requires_approval=False,
+            permission=permission,
             reason="Permitted by safety policy.",
         )
 

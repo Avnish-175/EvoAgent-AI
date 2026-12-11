@@ -18,6 +18,7 @@ from app.learning.feedback_processor import PostgresFeedbackProcessor
 from app.learning.skill_learner import PostgresSkillLearner
 from app.learning.strategy_optimizer import PostgresStrategyOptimizer
 from app.schemas.learning import StrategyMetricsItem
+from app.services.audit_service import AuditService
 
 logger = get_logger(__name__)
 
@@ -41,6 +42,7 @@ class LearningService:
         self._experience_evaluator = PostgresExperienceEvaluator(db)
         self._skill_learner = PostgresSkillLearner(db)
         self._strategy_optimizer = PostgresStrategyOptimizer(db)
+        self._audit = AuditService(db)
 
     def run_learning_cycle(
         self,
@@ -182,6 +184,14 @@ class LearningService:
         proposal.reviewed_at = datetime.now(timezone.utc)
         self._db.commit()
         self._db.refresh(proposal)
+        self._audit.record_event(
+            event_type="learning.proposal.approved",
+            resource_type="learning_proposal",
+            resource_id=proposal.id,
+            action="approve",
+            outcome="success",
+            metadata={"artifact_key": proposal.artifact_key, "reviewed_by": reviewed_by},
+        )
         logger.info(
             "Approved learning proposal: proposal_id=%s key=%s reviewed_by=%s",
             proposal.id,
@@ -204,6 +214,14 @@ class LearningService:
         proposal.reviewed_at = datetime.now(timezone.utc)
         self._db.commit()
         self._db.refresh(proposal)
+        self._audit.record_event(
+            event_type="learning.proposal.approved",
+            resource_type="learning_proposal",
+            resource_id=proposal.id,
+            action="approve",
+            outcome="success",
+            metadata={"artifact_key": proposal.artifact_key, "reviewed_by": reviewed_by},
+        )
         logger.info(
             "Rejected learning proposal: proposal_id=%s key=%s reviewed_by=%s",
             proposal.id,
@@ -277,6 +295,14 @@ class LearningService:
             self._db.commit()
             self._db.refresh(proposal)
             self._db.refresh(version_row)
+            self._audit.record_event(
+                event_type="learning.proposal.activated",
+                resource_type="learning_version",
+                resource_id=version_row.id,
+                action="activate",
+                outcome="success",
+                metadata={"proposal_id": proposal.id, "key": version_row.artifact_key},
+            )
             logger.info(
                 "Activated proposal: proposal_id=%s version_id=%s type=%s key=%s v%s",
                 proposal.id,
@@ -388,6 +414,14 @@ class LearningService:
 
             self._db.commit()
             self._db.refresh(restore_target or current)
+            self._audit.record_event(
+                event_type="learning.version.rolled_back",
+                resource_type="learning_version",
+                resource_id=current.id,
+                action="rollback",
+                outcome="success",
+                metadata={"key": current.artifact_key, "reason": reason},
+            )
             logger.info(
                 "Rolled back version: rolled_back_id=%s restored_id=%s key=%s",
                 current.id,
