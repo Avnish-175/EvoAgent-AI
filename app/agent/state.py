@@ -10,6 +10,7 @@ class PlanStep(BaseModel):
 
     step_id: int
     description: str
+    objective: Optional[str] = None
     action_type: Literal["reasoning", "tool"] = "reasoning"
     tool_name: Optional[str] = None
     tool_params: Dict[str, Any] = Field(default_factory=dict)
@@ -33,6 +34,9 @@ class EvaluationResult(BaseModel):
 
     task_succeeded: bool
     confidence: float = Field(ge=0.0, le=1.0)
+    objective_coverage: float = Field(default=1.0, ge=0.0, le=1.0)
+    recommended_action: Literal["complete", "retry", "clarify", "stop"] = "complete"
+    memory_relevance_note: Optional[str] = None
     summary: str
     issues: List[str] = Field(default_factory=list)
 
@@ -68,3 +72,9 @@ class AgentGraphState(TypedDict, total=False):
     status: str  # running | completed | failed | awaiting_approval
     pending_approval_step: Optional[Dict[str, Any]]
     error_message: Optional[str]
+
+    # Phase 7.2 runtime metrics
+    llm_calls: int
+    planning_attempts: int
+    evaluation_attempts: int
+    memory_retrieval_count: int

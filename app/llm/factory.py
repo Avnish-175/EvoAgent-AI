@@ -16,6 +16,8 @@ def _cached_ollama_client(
     temperature: float,
     num_ctx: int,
     num_thread: int,
+    num_predict: int,
+    max_retries: int,
 ) -> OllamaClient:
     """Reuse pooled httpx.Client connections per Ollama (base_url, model) configuration."""
     return OllamaClient(
@@ -25,6 +27,8 @@ def _cached_ollama_client(
         temperature=temperature,
         num_ctx=num_ctx,
         num_thread=num_thread,
+        num_predict=num_predict,
+        max_retries=max_retries,
     )
 
 
@@ -44,6 +48,8 @@ def get_llm_provider(
             temperature=cfg.ollama_temperature,
             num_ctx=cfg.ollama_num_ctx,
             num_thread=cfg.ollama_num_thread,
+            num_predict=cfg.ollama_num_predict,
+            max_retries=cfg.ollama_max_retries,
         )
 
     raise LLMProviderError(f"Unsupported LLM provider: '{cfg.llm_provider}'")

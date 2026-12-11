@@ -49,6 +49,12 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
   - Approving via `POST /api/v1/approvals/{id}/approve` revalidates ownership, expiration, tool registration, and argument hash, claims the row atomically (`status="executing"`), executes the tool once, and resumes the paused task.
 - **Immutable Audit Trail (`app/services/audit_service.py`)**: Persists `audit_logs` with recursive secret scrubbing for auth failures, role/status changes, approvals, tool executions, learning activations/rollbacks, and scheduler actions.
 
+## Phase 7.2: Intelligence, Performance & Resource Optimization
+
+- **Hybrid Memory Retrieval (`app/memory/retriever.py`)**: Ranks user-owned and global approved memories using configurable weights (`MEMORY_WEIGHT_SEMANTIC=0.35`, `MEMORY_WEIGHT_KEYWORD=0.30`, `MEMORY_WEIGHT_SUCCESS=0.20`, `MEMORY_WEIGHT_RECENCY=0.15`), excludes failed episodes from positive examples, deduplicates context, and tags provenance (`[approved_procedure]`, `[consolidated_insight]`, `[fact]`, `[experience]`).
+- **Bounded Planning & Fast Paths (`app/agent/planner.py`, `app/agent/evaluator.py`, `app/agent/reflection.py`)**: Uses deterministic fast paths for simple arithmetic and tool-only evaluation/reflection, enforces `AGENT_MAX_PLANNING_ATTEMPTS`, `AGENT_MAX_EVALUATION_ATTEMPTS`, and `OLLAMA_NUM_PREDICT`, and rejects unregistered tools invented by the LLM.
+- **Observability Metrics (`app/services/metrics_service.py`, `GET /api/v1/metrics`)**: Tracks user-scoped task success rate, average duration, LLM calls per task, procedure reuse rate, tool success rate, and proposal acceptance rate.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

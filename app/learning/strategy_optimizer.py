@@ -348,3 +348,29 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
             .limit(limit)
             .all()
         )
+
+    def select_strategy_for_goal(self, goal: str, limit: int = 40) -> Dict[str, Any]:
+        """Select a recommended planning strategy based on task category and historical evidence."""
+        goal_lower = goal.lower()
+        if any(kw in goal_lower for kw in ("calculate", "compute", "sum", "multiply", "+", "*", "/")):
+            category = "tool_assisted_planning"
+        elif len(goal.split()) >= 12:
+            category = "multi_step_decomposition"
+        else:
+            category = "direct_reasoning_planning"
+
+        metrics = {m.strategy_key: m for m in self.compute_strategy_metrics(limit=limit)}
+        chosen = metrics.get(category)
+        if not chosen or chosen.total_uses < self._min_evidence:
+            return {
+                "strategy_key": category,
+                "evidence_sufficient": False,
+                "note": "Insufficient historical evidence; using default bounded planning.",
+            }
+        return {
+            "strategy_key": category,
+            "evidence_sufficient": True,
+            "observed_success_rate": chosen.success_rate,
+            "total_uses": chosen.total_uses,
+            "note": "Based on observed correlation over bounded history (not causal proof).",
+        }

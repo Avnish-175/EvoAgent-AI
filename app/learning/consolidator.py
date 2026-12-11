@@ -235,6 +235,8 @@ class ExperienceConsolidator:
                 logger.warning("ChromaDB unavailable during consolidation (%s)", exc)
 
         record = ConsolidatedKnowledgeModel(
+            user_id=group[0].user_id,
+            is_global=False,  # Private user experiences never become globally accessible automatically
             knowledge_key=knowledge_key,
             knowledge_type=knowledge_type,
             source_type="consolidated_experience",

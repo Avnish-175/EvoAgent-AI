@@ -24,6 +24,7 @@ class OllamaClient(BaseLLMProvider):
         temperature: float = 0.2,
         num_ctx: int = 4096,
         num_thread: int = 4,
+        num_predict: int = 512,
         max_retries: int = 2,
     ) -> None:
         self._base_url = base_url.rstrip("/")
@@ -32,6 +33,7 @@ class OllamaClient(BaseLLMProvider):
         self._temperature = temperature
         self._num_ctx = num_ctx
         self._num_thread = num_thread
+        self._num_predict = num_predict
         self._max_retries = max_retries
         self._client = httpx.Client(
             timeout=httpx.Timeout(timeout_seconds, connect=10.0),
@@ -77,6 +79,7 @@ class OllamaClient(BaseLLMProvider):
                 "temperature": self._temperature if temperature is None else temperature,
                 "num_ctx": self._num_ctx,
                 "num_thread": self._num_thread,
+                "num_predict": self._num_predict,
                 "num_gpu": 0,  # Enforce CPU-only processing
             },
         }

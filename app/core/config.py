@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     ollama_temperature: float = Field(default=0.2)
     ollama_num_ctx: int = Field(default=4096)
     ollama_num_thread: int = Field(default=4)
+    ollama_num_predict: int = Field(default=512, ge=64, le=4096)
+    ollama_max_retries: int = Field(default=2, ge=0, le=5)
 
     # PostgreSQL Database
     postgres_host: str = Field(default="localhost")
@@ -76,6 +78,10 @@ class Settings(BaseSettings):
     memory_semantic_top_k: int = Field(default=3, ge=1, le=20)
     memory_procedural_top_k: int = Field(default=2, ge=1, le=10)
     memory_max_context_chars: int = Field(default=2000, ge=200, le=12000)
+    memory_weight_semantic: float = Field(default=0.35, ge=0.0, le=1.0)
+    memory_weight_keyword: float = Field(default=0.30, ge=0.0, le=1.0)
+    memory_weight_success: float = Field(default=0.20, ge=0.0, le=1.0)
+    memory_weight_recency: float = Field(default=0.15, ge=0.0, le=1.0)
 
     # Phase 5: Scheduled Learning & Background Jobs
     learning_scheduler_enabled: bool = Field(default=False)
@@ -88,7 +94,9 @@ class Settings(BaseSettings):
     learning_consolidation_enabled: bool = Field(default=True)
 
     # Agent & Safety
-    agent_max_plan_steps: int = Field(default=6)
+    agent_max_plan_steps: int = Field(default=6, ge=1, le=20)
+    agent_max_planning_attempts: int = Field(default=2, ge=1, le=5)
+    agent_max_evaluation_attempts: int = Field(default=1, ge=1, le=3)
     agent_max_iterations: int = Field(default=10)
     tool_allowlist: str = Field(default="calculator")
     require_approval_for_external_actions: bool = Field(default=True)

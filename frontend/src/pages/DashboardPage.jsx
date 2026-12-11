@@ -11,6 +11,10 @@ export function DashboardPage() {
     () => agentApi.getDashboardSummary(),
     []
   );
+  const { data: metricsData, refetch: refetchMetrics } = useApiQuery(
+    () => agentApi.getMetrics(),
+    []
+  );
 
   const metrics = data?.metrics || {
     total_tasks: 0,
@@ -20,14 +24,19 @@ export function DashboardPage() {
   const agentStatus = data?.agent_status || {};
   const recentActivity = data?.recent_activity || [];
 
+  const handleRefresh = () => {
+    refetch();
+    refetchMetrics();
+  };
+
   return (
     <div>
       <div className="page-header">
         <div>
           <h1>Dashboard</h1>
-          <p>System overview, task execution metrics, and recent agent activity.</p>
+          <p>Task performance, LLM efficiency, memory/procedure reuse, and recent activity.</p>
         </div>
-        <button className="btn btn-secondary" onClick={refetch} disabled={loading}>
+        <button className="btn btn-secondary" onClick={handleRefresh} disabled={loading}>
           {loading ? "Refreshing..." : "Refresh"}
         </button>
       </div>
@@ -48,6 +57,31 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {metricsData ? (
+        <div className="grid-4">
+          <StatCard
+            label="Task Success Rate"
+            value={`${Math.round((metricsData.task_success_rate || 0) * 100)}%`}
+            hint={`Avg duration: ${metricsData.avg_task_duration_seconds}s`}
+          />
+          <StatCard
+            label="Avg LLM Calls / Task"
+            value={metricsData.avg_llm_calls_per_task}
+            hint={`Planning: ${metricsData.avg_planning_attempts} • Eval: ${metricsData.avg_evaluation_attempts}`}
+          />
+          <StatCard
+            label="Procedure Reuse"
+            value={`${Math.round((metricsData.procedure_reuse_rate || 0) * 100)}%`}
+            hint={`Memory retrievals: ${metricsData.memory_retrieval_count}`}
+          />
+          <StatCard
+            label="Tool & Learning Health"
+            value={`${Math.round((metricsData.tool_success_rate || 0) * 100)}%`}
+            hint={`Proposal accept: ${Math.round((metricsData.learning_proposal_acceptance_rate || 0) * 100)}%`}
+          />
+        </div>
+      ) : null}
 
       <div className="card">
         <div className="card-title">

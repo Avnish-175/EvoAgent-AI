@@ -54,6 +54,11 @@ export const agentApi = {
     return data;
   },
 
+  getMetrics: async () => {
+    const { data } = await apiClient.get("/metrics");
+    return data;
+  },
+
   submitTask: async ({ goal, sessionId, modelOverride }) => {
     const payload = {
       goal,

@@ -26,6 +26,7 @@ from app.llm.factory import get_llm_provider
 from app.memory.base import MemoryItem, MemoryQuery
 from app.memory.episodic import EpisodeRecord, PostgresEpisodicMemory
 from app.memory.procedural import PostgresProceduralMemory
+from app.memory.retriever import HybridMemoryRetriever
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
 from app.schemas.feedback import FeedbackCreateRequest
@@ -125,71 +126,18 @@ class TaskService:
     def _retrieve_memory_context(
         self, task: TaskModel
     ) -> Tuple[Dict[str, Any], List[str]]:
-        """Retrieve bounded episodic, semantic, and procedural context before planning."""
-        max_chars = self._settings.memory_max_context_chars
-        used_chars = 0
-
-        episodic_snippets: List[str] = []
-        try:
-            ep_items = self._episodic_memory.retrieve(
-                MemoryQuery(
-                    query_text=task.goal,
-                    user_id=task.user_id,
-                    session_id=task.session_id,
-                    top_k=self._settings.memory_episodic_top_k,
-                )
-            )
-            for item in ep_items:
-                snippet = item.content[:400]
-                if used_chars + len(snippet) > max_chars:
-                    break
-                episodic_snippets.append(snippet)
-                used_chars += len(snippet)
-        except Exception as exc:
-            logger.warning("Episodic memory retrieval failed: %s", exc)
-
-        semantic_snippets: List[str] = []
-        semantic_available = False
-        try:
-            semantic_available = self._semantic_memory.health_check()
-            if semantic_available:
-                sem_items = self._semantic_memory.retrieve(
-                    MemoryQuery(
-                        query_text=task.goal,
-                        user_id=task.user_id,
-                        top_k=self._settings.memory_semantic_top_k,
-                    )
-                )
-                for item in sem_items:
-                    snippet = item.content[:350]
-                    if used_chars + len(snippet) > max_chars:
-                        break
-                    semantic_snippets.append(snippet)
-                    used_chars += len(snippet)
-        except Exception as exc:
-            logger.warning("Semantic memory retrieval failed: %s", exc)
-            semantic_available = False
-
-        procedural_entries: List[Dict[str, Any]] = []
-        reused_keys: List[str] = []
-        try:
-            procs = self._procedural_memory.find_matching_procedures(
-                goal=task.goal,
-                user_id=task.user_id,
-                limit=self._settings.memory_procedural_top_k,
-            )
-            for p in procs:
-                procedural_entries.append(
-                    {
-                        "procedure_key": p.procedure_key,
-                        "version": p.version,
-                        "description": p.description[:250],
-                        "steps_template": p.steps_template[:6],
-                    }
-                )
-                reused_keys.append(p.procedure_key)
-        except Exception as exc:
-            logger.warning("Procedural memory retrieval failed: %s", exc)
+        """Retrieve ranked, bounded, user-isolated context via HybridMemoryRetriever."""
+        retriever = HybridMemoryRetriever(
+            settings=self._settings,
+            episodic_memory=self._episodic_memory,
+            semantic_memory=self._semantic_memory,
+            procedural_memory=self._procedural_memory,
+        )
+        context, reused_keys, _ = retriever.retrieve_context(
+            goal=task.goal,
+            user_id=task.user_id,
+            session_id=task.session_id,
+        )
 
         strategy_guidance: List[str] = []
         try:
@@ -197,13 +145,7 @@ class TaskService:
         except Exception as exc:
             logger.warning("Strategy guidance retrieval failed: %s", exc)
 
-        context = {
-            "episodic": episodic_snippets,
-            "semantic": semantic_snippets,
-            "semantic_available": semantic_available,
-            "procedural": procedural_entries,
-            "strategy_guidance": strategy_guidance,
-        }
+        context["strategy_guidance"] = strategy_guidance
         return context, reused_keys
 
     def _persist_post_execution_memory(
@@ -279,6 +221,8 @@ class TaskService:
             llm=llm,
             tool_registry=self._tools,
             max_plan_steps=self._settings.agent_max_plan_steps,
+            max_planning_attempts=self._settings.agent_max_planning_attempts,
+            max_evaluation_attempts=self._settings.agent_max_evaluation_attempts,
         )
 
         # Load recent conversation context for this session
@@ -322,9 +266,17 @@ class TaskService:
                 reused_procedure_keys=reused_keys,
             )
 
+            eval_dict = dict(final_state.get("evaluation") or {})
+            eval_dict["runtime_metrics"] = {
+                "llm_calls": final_state.get("llm_calls", 0),
+                "planning_attempts": final_state.get("planning_attempts", 0),
+                "evaluation_attempts": final_state.get("evaluation_attempts", 0),
+                "memory_retrieval_count": final_state.get("memory_retrieval_count", 0),
+                "reused_procedures_count": len(reused_keys),
+            }
             task.plan_json = final_state.get("plan")
             task.final_response = final_state.get("final_response")
-            task.evaluation_json = final_state.get("evaluation")
+            task.evaluation_json = eval_dict
             task.reflection_json = final_state.get("reflection")
             task.error_message = final_state.get("error_message")
             task.status = final_state.get("status", "failed")

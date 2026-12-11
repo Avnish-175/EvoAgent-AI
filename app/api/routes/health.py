@@ -12,6 +12,7 @@ from app.db.models import TaskModel, UserModel
 from app.db.session import get_db
 from app.llm.factory import get_llm_provider
 from app.memory.semantic import SemanticMemoryStore
+from app.services.metrics_service import MetricsService
 from app.tools.registry import ToolRegistry
 
 router = APIRouter(tags=["System"])
@@ -71,6 +72,18 @@ def list_registered_tools(
 ) -> Dict[str, Any]:
     """List explicitly allowlisted tools registered with the agent."""
     return {"tools": tool_registry.list_tools()}
+
+
+@router.get("/metrics")
+def get_user_metrics(
+    current_user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Return user-scoped aggregate agent, memory, tool, and learning metrics."""
+    return MetricsService(db).get_metrics(
+        user_id=current_user.id,
+        include_global_scheduler=current_user.role in ("operator", "admin"),
+    )
 
 
 @router.get("/dashboard/summary")

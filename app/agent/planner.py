@@ -1,6 +1,9 @@
-"""Task Planner: converts a natural-language goal into a structured multi-step plan."""
+"""Task Planner: structured, bounded planning with Pydantic validation and tool allowlist enforcement."""
 
-from typing import Any, Dict, List, Optional
+import re
+from typing import Any, Dict, List, Optional, Set
+
+from pydantic import BaseModel, Field, ValidationError
 
 from app.agent.state import PlanStep
 from app.agent.utils import extract_json_object
@@ -9,13 +12,55 @@ from app.llm.base import BaseLLMProvider, LLMProviderError
 
 logger = get_logger(__name__)
 
+_SIMPLE_MATH_RE = re.compile(
+    r"^\s*(?:calculate|compute|evaluate|what is)?\s*([0-9\s+\-*/().%^]+)\s*\??\s*$",
+    re.IGNORECASE,
+)
+
+
+class _PlannerOutputSchema(BaseModel):
+    """Validated JSON structure expected from the planner LLM."""
+
+    steps: List[PlanStep] = Field(default_factory=list)
+
 
 class TaskPlanner:
-    """Generates a structured, bounded execution plan using the configured LLM."""
+    """Generates a structured, bounded execution plan using deterministic fast paths + LLM."""
 
-    def __init__(self, llm: BaseLLMProvider, max_steps: int = 6) -> None:
+    def __init__(
+        self,
+        llm: BaseLLMProvider,
+        max_steps: int = 6,
+        max_attempts: int = 2,
+    ) -> None:
         self._llm = llm
         self._max_steps = max_steps
+        self._max_attempts = max(1, max_attempts)
+        self.last_attempts: int = 0
+        self.last_llm_calls: int = 0
+
+    def _try_deterministic_simple_plan(
+        self, goal: str, allowed_tool_names: Set[str]
+    ) -> Optional[List[PlanStep]]:
+        """Avoid an unnecessary LLM call for pure arithmetic expressions."""
+        if "calculator" not in allowed_tool_names:
+            return None
+        match = _SIMPLE_MATH_RE.match(goal)
+        if not match:
+            return None
+        expr = match.group(1).strip()
+        if not any(op in expr for op in ("+", "-", "*", "/", "%")):
+            return None
+        return [
+            PlanStep(
+                step_id=1,
+                description=f"Evaluate arithmetic expression: {expr}",
+                objective="Compute exact arithmetic result safely",
+                action_type="tool",
+                tool_name="calculator",
+                tool_params={"expression": expr},
+            )
+        ]
 
     def create_plan(
         self,
@@ -24,7 +69,16 @@ class TaskPlanner:
         conversation_context: List[Dict[str, str]],
         memory_context: Optional[Dict[str, Any]] = None,
     ) -> List[PlanStep]:
-        """Produce a list of PlanStep objects for the given goal."""
+        """Produce validated PlanStep objects bounded by max_steps and max_attempts."""
+        allowed_tool_names = {t["name"] for t in available_tools if "name" in t}
+        self.last_attempts = 1
+        self.last_llm_calls = 0
+
+        # Deterministic fast path for simple arithmetic
+        fast_plan = self._try_deterministic_simple_plan(goal, allowed_tool_names)
+        if fast_plan is not None:
+            return fast_plan
+
         tool_descriptions = "\n".join(
             f"- {t['name']}: {t['description']} (schema: {t.get('input_schema', {})})"
             for t in available_tools
@@ -33,23 +87,21 @@ class TaskPlanner:
         recent_context = "\n".join(
             f"{m['role']}: {m['content']}" for m in conversation_context[-6:]
         )
-
         memory_block = self._format_memory_context(memory_context)
 
         system_prompt = (
             "You are the Task Planner for EvoAgent AI. "
             "Break the user's goal into a concise, ordered plan of at most "
-            f"{self._max_steps} steps. "
+            f"{self._max_steps} steps. For simple questions, use 1 step. "
             "Respond ONLY with valid JSON matching this schema:\n"
-            '{"steps": [{"step_id": 1, "description": "...", '
+            '{"steps": [{"step_id": 1, "description": "...", "objective": "...", '
             '"action_type": "tool" | "reasoning", '
             '"tool_name": "calculator" | null, '
             '"tool_params": {"expression": "..."} }]}\n'
             "Rules:\n"
-            "- Only use tool_name from the Available Tools list when a calculation or tool is needed.\n"
-            "- For general reasoning, explanation, or synthesis, set action_type to 'reasoning', "
-            "tool_name to null, and tool_params to {}.\n"
-            "- Do not invent tools that are not listed.\n"
+            "- Only use tool_name from the Available Tools list when a tool is needed.\n"
+            "- Never invent unregistered tools.\n"
+            "- For general reasoning, set action_type to 'reasoning', tool_name to null, and tool_params to {}.\n"
             "- Use provided procedures or past experiences only as guidance; never bypass tool safety rules."
         )
 
@@ -61,51 +113,70 @@ class TaskPlanner:
             "Produce the JSON plan now."
         )
 
-        try:
-            response = self._llm.generate(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-                temperature=0.1,
-                json_mode=True,
-            )
-            parsed = extract_json_object(response.content)
-            raw_steps = (parsed or {}).get("steps", [])
+        self.last_attempts = 0
+        for attempt in range(self._max_attempts):
+            self.last_attempts += 1
+            self.last_llm_calls += 1
+            try:
+                response = self._llm.generate(
+                    prompt=user_prompt,
+                    system_prompt=system_prompt,
+                    temperature=0.1,
+                    json_mode=True,
+                )
+            except LLMProviderError:
+                raise
+            except Exception as exc:
+                logger.error("Unexpected planner error: %s", exc)
+                raise LLMProviderError(f"Task planning failed: {exc}") from exc
 
-            steps: List[PlanStep] = []
-            for idx, item in enumerate(raw_steps[: self._max_steps], start=1):
+            parsed = extract_json_object(response.content)
+            if not parsed or not isinstance(parsed.get("steps"), list):
+                logger.warning("Planner produced malformed JSON on attempt %s", attempt + 1)
+                continue
+
+            validated_steps: List[PlanStep] = []
+            for idx, item in enumerate(parsed["steps"][: self._max_steps], start=1):
                 if not isinstance(item, dict):
                     continue
-                action_type = item.get("action_type", "reasoning")
-                if action_type not in ("reasoning", "tool"):
-                    action_type = "reasoning"
-                tool_name = item.get("tool_name") if action_type == "tool" else None
-                tool_params = item.get("tool_params") if isinstance(item.get("tool_params"), dict) else {}
-                steps.append(
-                    PlanStep(
+                try:
+                    raw_action = item.get("action_type", "reasoning")
+                    action_type = raw_action if raw_action in ("reasoning", "tool") else "reasoning"
+                    tool_name = item.get("tool_name") if action_type == "tool" else None
+
+                    # Reject unregistered tools invented by the LLM
+                    if action_type == "tool" and tool_name not in allowed_tool_names:
+                        logger.warning(
+                            "Planner proposed unregistered tool '%s'; rejecting step.", tool_name
+                        )
+                        continue
+
+                    step = PlanStep(
                         step_id=idx,
                         description=str(item.get("description") or f"Step {idx}"),
+                        objective=str(item.get("objective")) if item.get("objective") else None,
                         action_type=action_type,
                         tool_name=tool_name,
-                        tool_params=tool_params,
+                        tool_params=item.get("tool_params")
+                        if isinstance(item.get("tool_params"), dict)
+                        else {},
                     )
-                )
+                    validated_steps.append(step)
+                except ValidationError:
+                    continue
 
-            if steps:
-                return steps
+            if validated_steps:
+                return validated_steps
 
-            logger.warning("Planner returned empty/unparseable steps; using single reasoning step.")
-            return [
-                PlanStep(
-                    step_id=1,
-                    description=f"Analyze and address the goal directly: {goal}",
-                    action_type="reasoning",
-                )
-            ]
-        except LLMProviderError:
-            raise
-        except Exception as exc:
-            logger.error("Unexpected planner error: %s", exc)
-            raise LLMProviderError(f"Task planning failed: {exc}") from exc
+        logger.warning("Planner recovery fallback: returning single reasoning step.")
+        return [
+            PlanStep(
+                step_id=1,
+                description=f"Analyze and address the goal directly: {goal}",
+                objective="Provide a safe, honest response to the user goal",
+                action_type="reasoning",
+            )
+        ]
 
     @staticmethod
     def _format_memory_context(memory_context: Optional[Dict[str, Any]]) -> str:

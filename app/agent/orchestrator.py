@@ -29,12 +29,18 @@ class AgentOrchestrator:
         llm: BaseLLMProvider,
         tool_registry: ToolRegistry,
         max_plan_steps: int = 6,
+        max_planning_attempts: int = 2,
+        max_evaluation_attempts: int = 1,
     ) -> None:
         self._llm = llm
         self._tools = tool_registry
-        self._planner = TaskPlanner(llm=llm, max_steps=max_plan_steps)
+        self._planner = TaskPlanner(
+            llm=llm,
+            max_steps=max_plan_steps,
+            max_attempts=max_planning_attempts,
+        )
         self._executor = TaskExecutor(llm=llm, tool_registry=tool_registry)
-        self._evaluator = ResultEvaluator(llm=llm)
+        self._evaluator = ResultEvaluator(llm=llm, max_attempts=max_evaluation_attempts)
         self._reflection = ReflectionComponent(llm=llm)
         self._graph = self._build_graph()
 
@@ -100,6 +106,8 @@ class AgentOrchestrator:
             return {
                 "plan": plan_dicts,
                 "status": "running",
+                "planning_attempts": self._planner.last_attempts,
+                "llm_calls": state.get("llm_calls", 0) + self._planner.last_llm_calls,
                 "execution_logs": logs,
             }
         except LLMProviderError as exc:
@@ -207,6 +215,8 @@ class AgentOrchestrator:
             "evaluation": evaluation.model_dump(),
             "status": final_status,
             "error_message": error_message,
+            "evaluation_attempts": self._evaluator.last_attempts,
+            "llm_calls": state.get("llm_calls", 0) + self._evaluator.last_llm_calls,
             "execution_logs": logs,
         }
 
@@ -236,6 +246,7 @@ class AgentOrchestrator:
         )
         return {
             "reflection": reflection.model_dump(),
+            "llm_calls": state.get("llm_calls", 0) + self._reflection.last_llm_calls,
             "execution_logs": logs,
         }
 
@@ -259,6 +270,10 @@ class AgentOrchestrator:
             "approved_external_tools": approved_external_tools,
             "memory_context": memory_context or {},
             "reused_procedure_keys": reused_procedure_keys or [],
+            "llm_calls": 0,
+            "planning_attempts": 0,
+            "evaluation_attempts": 0,
+            "memory_retrieval_count": int((memory_context or {}).get("retrieval_count", 0)),
             "execution_logs": [],
             "status": "running",
         }
