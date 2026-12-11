@@ -63,6 +63,51 @@ export const agentApi = {
     return data;
   },
 
+  listEpisodes: async ({ sessionId, outcome, q, limit = 20, offset = 0 } = {}) => {
+    const params = { limit, offset };
+    if (sessionId) params.session_id = sessionId;
+    if (outcome) params.outcome = outcome;
+    if (q) params.q = q;
+    const { data } = await apiClient.get("/memory/episodes", { params });
+    return data;
+  },
+
+  getEpisode: async (episodeId) => {
+    const { data } = await apiClient.get(`/memory/episodes/${episodeId}`);
+    return data;
+  },
+
+  listProcedures: async ({ activeOnly = false } = {}) => {
+    const { data } = await apiClient.get("/memory/procedures", {
+      params: { active_only: activeOnly },
+    });
+    return data;
+  },
+
+  registerProcedure: async (payload) => {
+    const { data } = await apiClient.post("/memory/procedures", payload);
+    return data;
+  },
+
+  activateProcedure: async (procedureKey, { isActive, version } = {}) => {
+    const { data } = await apiClient.post(
+      `/memory/procedures/${procedureKey}/activate`,
+      { is_active: isActive, version: version ?? null }
+    );
+    return data;
+  },
+
+  rollbackProcedure: async (procedureKey, { targetVersion, reason } = {}) => {
+    const { data } = await apiClient.post(
+      `/memory/procedures/${procedureKey}/rollback`,
+      {
+        target_version: targetVersion ?? null,
+        reason: reason || "Manual rollback from dashboard",
+      }
+    );
+    return data;
+  },
+
   getLearningOverview: async () => {
     const { data } = await apiClient.get("/learning/overview");
     return data;

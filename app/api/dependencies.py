@@ -7,6 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
+from app.memory.episodic import PostgresEpisodicMemory
+from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
 from app.services.task_service import TaskService
@@ -35,11 +37,24 @@ def get_tool_registry() -> ToolRegistry:
     return build_default_tool_registry(get_settings())
 
 
+def get_episodic_memory(db: Session = Depends(get_db)) -> PostgresEpisodicMemory:
+    """Provide a request-scoped PostgreSQL episodic memory store."""
+    return PostgresEpisodicMemory(db=db)
+
+
+def get_procedural_memory(db: Session = Depends(get_db)) -> PostgresProceduralMemory:
+    """Provide a request-scoped PostgreSQL procedural memory store."""
+    return PostgresProceduralMemory(db=db)
+
+
 def get_task_service(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
     working_memory: WorkingMemory = Depends(get_working_memory),
+    semantic_memory: SemanticMemoryStore = Depends(get_semantic_memory),
+    episodic_memory: PostgresEpisodicMemory = Depends(get_episodic_memory),
+    procedural_memory: PostgresProceduralMemory = Depends(get_procedural_memory),
 ) -> TaskService:
     """Provide a request-scoped TaskService."""
     return TaskService(
@@ -47,4 +62,7 @@ def get_task_service(
         settings=settings,
         tool_registry=tool_registry,
         working_memory=working_memory,
+        semantic_memory=semantic_memory,
+        episodic_memory=episodic_memory,
+        procedural_memory=procedural_memory,
     )

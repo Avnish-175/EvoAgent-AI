@@ -1,6 +1,6 @@
 """LangGraph Agent Orchestrator wiring Planner -> Executor -> Evaluator -> Reflection."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from langgraph.graph import END, StateGraph
 
@@ -73,6 +73,7 @@ class AgentOrchestrator:
                 goal=state["goal"],
                 available_tools=state.get("available_tools", []),
                 conversation_context=state.get("conversation_context", []),
+                memory_context=state.get("memory_context"),
             )
             plan_dicts = [step.model_dump() for step in plan_steps]
             logs.append(
@@ -212,6 +213,8 @@ class AgentOrchestrator:
         goal: str,
         conversation_context: List[Dict[str, str]],
         approved_external_tools: bool = False,
+        memory_context: Optional[Dict[str, Any]] = None,
+        reused_procedure_keys: Optional[List[str]] = None,
     ) -> AgentGraphState:
         """Execute the full LangGraph agent pipeline for a task."""
         initial_state: AgentGraphState = {
@@ -221,6 +224,8 @@ class AgentOrchestrator:
             "conversation_context": conversation_context,
             "available_tools": self._tools.list_tools(),
             "approved_external_tools": approved_external_tools,
+            "memory_context": memory_context or {},
+            "reused_procedure_keys": reused_procedure_keys or [],
             "execution_logs": [],
             "status": "running",
         }

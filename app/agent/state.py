@@ -55,6 +55,8 @@ class AgentGraphState(TypedDict, total=False):
     available_tools: List[Dict[str, Any]]
     max_plan_steps: int
     approved_external_tools: bool
+    memory_context: Dict[str, Any]
+    reused_procedure_keys: List[str]
 
     # Outputs populated by graph nodes
     plan: List[Dict[str, Any]]

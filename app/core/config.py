@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     api_host: str = Field(default="0.0.0.0")
     api_port: int = Field(default=8000)
     api_prefix: str = Field(default="/api/v1")
+    cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
 
     # LLM Provider
     llm_provider: str = Field(default="ollama")
@@ -54,6 +55,12 @@ class Settings(BaseSettings):
     chroma_persist_directory: str = Field(default="./data/chromadb")
     chroma_collection_prefix: str = Field(default="evoagent")
 
+    # Memory Retrieval Bounds
+    memory_episodic_top_k: int = Field(default=3, ge=1, le=20)
+    memory_semantic_top_k: int = Field(default=3, ge=1, le=20)
+    memory_procedural_top_k: int = Field(default=2, ge=1, le=10)
+    memory_max_context_chars: int = Field(default=2000, ge=200, le=12000)
+
     # Agent & Safety
     agent_max_plan_steps: int = Field(default=6)
     agent_max_iterations: int = Field(default=10)
@@ -78,6 +85,12 @@ class Settings(BaseSettings):
     def allowed_tools(self) -> List[str]:
         """Parse comma-separated tool allowlist."""
         return [t.strip() for t in self.tool_allowlist.split(",") if t.strip()]
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cors_origins_list(self) -> List[str]:
+        """Parse comma-separated allowed CORS origins."""
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
 
 @lru_cache(maxsize=1)

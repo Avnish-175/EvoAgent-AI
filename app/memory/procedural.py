@@ -1,26 +1,56 @@
-"""Procedural Memory interface for reusable action patterns and workflows (Phase 2+)."""
+"""PostgreSQL-backed Procedural Memory using versioned LearningVersionModel records."""
 
 from abc import abstractmethod
-from typing import List, Optional
+from datetime import datetime
+import re
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
+from sqlalchemy import desc
+from sqlalchemy.orm import Session
 
+from app.core.logging import get_logger
+from app.db.models import LearningVersionModel
 from app.memory.base import BaseMemoryStore, MemoryItem, MemoryQuery
+
+logger = get_logger(__name__)
+
+ARTIFACT_TYPE_PROCEDURE = "procedure"
+
+_STOPWORDS: Set[str] = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+    "how", "i", "in", "is", "it", "of", "on", "or", "that", "the",
+    "this", "to", "use", "with", "what", "when", "where", "which",
+}
+
+
+def _normalize_tokens(text: str) -> Set[str]:
+    """Normalize text into lowercase alphanumeric keyword tokens."""
+    words = re.findall(r"[a-z0-9]+", text.lower())
+    return {w for w in words if len(w) >= 2 and w not in _STOPWORDS}
 
 
 class ProcedureTemplate(BaseModel):
-    """Versioned reusable procedure learned from successful task patterns."""
+    """Versioned reusable declarative procedure template."""
 
-    procedure_key: str
+    id: Optional[str] = None
+    procedure_key: str = Field(..., min_length=1, max_length=128)
     version: int = 1
-    description: str
+    description: str = Field(..., min_length=1, max_length=2000)
     steps_template: List[str] = Field(default_factory=list)
-    success_rate: float = 0.0
+    success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    usage_count: int = Field(default=0, ge=0)
+    success_count: int = Field(default=0, ge=0)
+    confidence_score: float = Field(default=0.5, ge=0.0, le=1.0)
     is_active: bool = True
+    is_approved: bool = True
+    parent_version_id: Optional[str] = None
+    rollback_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
 
 
 class ProceduralMemoryInterface(BaseMemoryStore):
-    """Interface for procedural memory (implemented in Phase 2+)."""
+    """Interface for procedural memory."""
 
     @abstractmethod
     def register_procedure(self, procedure: ProcedureTemplate) -> str:
@@ -28,23 +58,311 @@ class ProceduralMemoryInterface(BaseMemoryStore):
 
     @abstractmethod
     def find_matching_procedures(self, goal: str, limit: int = 3) -> List[ProcedureTemplate]:
-        """Find reusable procedures relevant to a goal."""
+        """Find reusable approved procedures relevant to a goal."""
 
 
-class NullProceduralMemory(ProceduralMemoryInterface):
-    """Phase 1 placeholder implementation."""
+class PostgresProceduralMemory(ProceduralMemoryInterface):
+    """PostgreSQL-backed procedural memory using LearningVersionModel."""
+
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    @staticmethod
+    def _to_template(row: LearningVersionModel) -> ProcedureTemplate:
+        payload = row.payload_json or {}
+        return ProcedureTemplate(
+            id=row.id,
+            procedure_key=row.artifact_key,
+            version=row.version,
+            description=str(payload.get("description", "")),
+            steps_template=[str(s) for s in payload.get("steps_template", [])],
+            success_rate=float(payload.get("success_rate", 0.0)),
+            usage_count=int(payload.get("usage_count", 0)),
+            success_count=int(payload.get("success_count", 0)),
+            confidence_score=float(
+                row.confidence_score if row.confidence_score is not None else 0.5
+            ),
+            is_active=row.is_active,
+            is_approved=bool(payload.get("is_approved", True)),
+            parent_version_id=row.parent_version_id,
+            rollback_reason=row.rollback_reason,
+            created_at=row.created_at,
+        )
 
     def store(self, item: MemoryItem) -> str:
-        raise NotImplementedError("Procedural memory persistence is scheduled for Phase 2.")
+        key = item.metadata.get("procedure_key") or item.id
+        steps = item.metadata.get("steps_template") or [item.content]
+        proc = ProcedureTemplate(
+            procedure_key=str(key),
+            description=item.content,
+            steps_template=[str(s) for s in steps],
+            is_approved=bool(item.metadata.get("is_approved", False)),
+            is_active=bool(item.metadata.get("is_active", True)),
+        )
+        return self.register_procedure(proc)
 
     def retrieve(self, query: MemoryQuery) -> List[MemoryItem]:
-        return []
+        matches = self.find_matching_procedures(goal=query.query_text, limit=query.top_k)
+        return [
+            MemoryItem(
+                id=m.id or f"{m.procedure_key}:v{m.version}",
+                memory_type="procedural",
+                content=f"{m.procedure_key} (v{m.version}): {m.description}",
+                metadata=m.model_dump(),
+            )
+            for m in matches
+        ]
 
     def clear(self, session_id: Optional[str] = None) -> int:
+        # Procedural memory is global versioned knowledge; do not wipe on session clear
         return 0
 
     def register_procedure(self, procedure: ProcedureTemplate) -> str:
-        raise NotImplementedError("Procedural memory registration is scheduled for Phase 2.")
+        """Register a new version of a procedure, preventing duplicate active versions."""
+        try:
+            existing_versions = (
+                self._db.query(LearningVersionModel)
+                .filter(
+                    LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                    LearningVersionModel.artifact_key == procedure.procedure_key,
+                )
+                .order_by(desc(LearningVersionModel.version))
+                .all()
+            )
 
-    def find_matching_procedures(self, goal: str, limit: int = 3) -> List[ProcedureTemplate]:
-        return []
+            next_version = (existing_versions[0].version + 1) if existing_versions else 1
+            active_row = next((r for r in existing_versions if r.is_active), None)
+            parent_id = active_row.id if active_row else (
+                existing_versions[0].id if existing_versions else None
+            )
+
+            if procedure.is_active:
+                for row in existing_versions:
+                    if row.is_active:
+                        row.is_active = False
+
+            new_row = LearningVersionModel(
+                artifact_type=ARTIFACT_TYPE_PROCEDURE,
+                artifact_key=procedure.procedure_key,
+                version=next_version,
+                parent_version_id=parent_id,
+                payload_json={
+                    "description": procedure.description,
+                    "steps_template": procedure.steps_template,
+                    "success_rate": procedure.success_rate,
+                    "usage_count": procedure.usage_count,
+                    "success_count": procedure.success_count,
+                    "is_approved": procedure.is_approved,
+                },
+                confidence_score=procedure.confidence_score,
+                is_active=procedure.is_active,
+            )
+            self._db.add(new_row)
+            self._db.commit()
+            self._db.refresh(new_row)
+            return new_row.id
+        except Exception as exc:
+            self._db.rollback()
+            logger.error("Failed to register procedure '%s': %s", procedure.procedure_key, exc)
+            raise
+
+    def find_matching_procedures(
+        self, goal: str, limit: int = 3
+    ) -> List[ProcedureTemplate]:
+        """Deterministic keyword-based matching against active, approved procedures."""
+        goal_tokens = _normalize_tokens(goal)
+        if not goal_tokens:
+            return []
+
+        active_rows = (
+            self._db.query(LearningVersionModel)
+            .filter(
+                LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                LearningVersionModel.is_active.is_(True),
+            )
+            .all()
+        )
+
+        scored: List[Tuple[float, ProcedureTemplate]] = []
+        for row in active_rows:
+            tpl = self._to_template(row)
+            if not tpl.is_approved:
+                continue
+
+            proc_text = f"{tpl.procedure_key.replace('_', ' ')} {tpl.description} {' '.join(tpl.steps_template)}"
+            proc_tokens = _normalize_tokens(proc_text)
+            if not proc_tokens:
+                continue
+
+            overlap = goal_tokens.intersection(proc_tokens)
+            if not overlap:
+                continue
+
+            keyword_score = len(overlap) / max(len(goal_tokens), 1)
+            combined_score = (0.7 * keyword_score) + (0.3 * tpl.confidence_score)
+            scored.append((combined_score, tpl))
+
+        scored.sort(key=lambda pair: pair[0], reverse=True)
+        return [tpl for _, tpl in scored[:limit]]
+
+    def list_procedures(self, active_only: bool = False) -> List[ProcedureTemplate]:
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE
+        )
+        if active_only:
+            q = q.filter(LearningVersionModel.is_active.is_(True))
+        rows = q.order_by(
+            LearningVersionModel.artifact_key.asc(),
+            desc(LearningVersionModel.version),
+        ).all()
+        return [self._to_template(r) for r in rows]
+
+    def get_procedure_versions(self, procedure_key: str) -> List[ProcedureTemplate]:
+        rows = (
+            self._db.query(LearningVersionModel)
+            .filter(
+                LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                LearningVersionModel.artifact_key == procedure_key,
+            )
+            .order_by(desc(LearningVersionModel.version))
+            .all()
+        )
+        return [self._to_template(r) for r in rows]
+
+    def set_procedure_active(
+        self,
+        procedure_key: str,
+        is_active: bool,
+        version: Optional[int] = None,
+    ) -> Optional[ProcedureTemplate]:
+        """Activate or deactivate a procedure version while enforcing single active version."""
+        try:
+            rows = (
+                self._db.query(LearningVersionModel)
+                .filter(
+                    LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                    LearningVersionModel.artifact_key == procedure_key,
+                )
+                .order_by(desc(LearningVersionModel.version))
+                .all()
+            )
+            if not rows:
+                return None
+
+            target = (
+                next((r for r in rows if r.version == version), None)
+                if version is not None
+                else rows[0]
+            )
+            if target is None:
+                return None
+
+            if is_active:
+                for row in rows:
+                    row.is_active = row.id == target.id
+            else:
+                target.is_active = False
+
+            self._db.commit()
+            self._db.refresh(target)
+            return self._to_template(target)
+        except Exception as exc:
+            self._db.rollback()
+            logger.error("Failed to update active state for '%s': %s", procedure_key, exc)
+            raise
+
+    def rollback_procedure(
+        self,
+        procedure_key: str,
+        target_version: Optional[int] = None,
+        reason: str = "Manual rollback",
+    ) -> Optional[ProcedureTemplate]:
+        """Rollback an active procedure to its parent version or a specified earlier version."""
+        try:
+            rows = (
+                self._db.query(LearningVersionModel)
+                .filter(
+                    LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                    LearningVersionModel.artifact_key == procedure_key,
+                )
+                .order_by(desc(LearningVersionModel.version))
+                .all()
+            )
+            if not rows:
+                return None
+
+            active_row = next((r for r in rows if r.is_active), rows[0])
+            target_row: Optional[LearningVersionModel] = None
+
+            if target_version is not None:
+                target_row = next((r for r in rows if r.version == target_version), None)
+            elif active_row.parent_version_id:
+                target_row = next(
+                    (r for r in rows if r.id == active_row.parent_version_id), None
+                )
+            else:
+                # Fallback to the most recent older version
+                older = [r for r in rows if r.version < active_row.version]
+                target_row = older[0] if older else None
+
+            if target_row is None:
+                return None
+
+            active_row.is_active = False
+            active_row.rollback_reason = reason
+            for row in rows:
+                if row.id == target_row.id:
+                    row.is_active = True
+
+            self._db.commit()
+            self._db.refresh(target_row)
+            return self._to_template(target_row)
+        except Exception as exc:
+            self._db.rollback()
+            logger.error("Failed to rollback procedure '%s': %s", procedure_key, exc)
+            raise
+
+    def record_procedure_outcome(self, procedure_key: str, succeeded: bool) -> None:
+        """Update usage and success statistics for the active version of a reused procedure."""
+        try:
+            row = (
+                self._db.query(LearningVersionModel)
+                .filter(
+                    LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+                    LearningVersionModel.artifact_key == procedure_key,
+                    LearningVersionModel.is_active.is_(True),
+                )
+                .first()
+            )
+            if not row:
+                return
+
+            payload: Dict[str, Any] = dict(row.payload_json or {})
+            usage_count = int(payload.get("usage_count", 0)) + 1
+            success_count = int(payload.get("success_count", 0)) + (1 if succeeded else 0)
+            success_rate = round(success_count / usage_count, 4)
+
+            payload["usage_count"] = usage_count
+            payload["success_count"] = success_count
+            payload["success_rate"] = success_rate
+            row.payload_json = payload
+            # Gently adjust confidence toward observed success rate
+            row.confidence_score = round((0.4 * (row.confidence_score or 0.5)) + (0.6 * success_rate), 4)
+            self._db.commit()
+        except Exception as exc:
+            self._db.rollback()
+            logger.warning("Failed to record outcome for procedure '%s': %s", procedure_key, exc)
+
+    def get_stats(self) -> Dict[str, int]:
+        rows = (
+            self._db.query(LearningVersionModel)
+            .filter(LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE)
+            .all()
+        )
+        keys = {r.artifact_key for r in rows}
+        active_count = sum(1 for r in rows if r.is_active)
+        return {
+            "total_versions": len(rows),
+            "unique_procedures": len(keys),
+            "active_procedures": active_count,
+        }

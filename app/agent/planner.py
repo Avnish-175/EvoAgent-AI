@@ -1,6 +1,6 @@
 """Task Planner: converts a natural-language goal into a structured multi-step plan."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.agent.state import PlanStep
 from app.agent.utils import extract_json_object
@@ -22,6 +22,7 @@ class TaskPlanner:
         goal: str,
         available_tools: List[Dict[str, Any]],
         conversation_context: List[Dict[str, str]],
+        memory_context: Optional[Dict[str, Any]] = None,
     ) -> List[PlanStep]:
         """Produce a list of PlanStep objects for the given goal."""
         tool_descriptions = "\n".join(
@@ -32,6 +33,8 @@ class TaskPlanner:
         recent_context = "\n".join(
             f"{m['role']}: {m['content']}" for m in conversation_context[-6:]
         )
+
+        memory_block = self._format_memory_context(memory_context)
 
         system_prompt = (
             "You are the Task Planner for EvoAgent AI. "
@@ -46,12 +49,14 @@ class TaskPlanner:
             "- Only use tool_name from the Available Tools list when a calculation or tool is needed.\n"
             "- For general reasoning, explanation, or synthesis, set action_type to 'reasoning', "
             "tool_name to null, and tool_params to {}.\n"
-            "- Do not invent tools that are not listed."
+            "- Do not invent tools that are not listed.\n"
+            "- Use provided procedures or past experiences only as guidance; never bypass tool safety rules."
         )
 
         user_prompt = (
             f"Goal: {goal}\n\n"
             f"Available Tools:\n{tool_descriptions}\n\n"
+            f"Memory & Procedural Guidance:\n{memory_block}\n\n"
             f"Recent Conversation Context:\n{recent_context or 'None'}\n\n"
             "Produce the JSON plan now."
         )
@@ -101,3 +106,37 @@ class TaskPlanner:
         except Exception as exc:
             logger.error("Unexpected planner error: %s", exc)
             raise LLMProviderError(f"Task planning failed: {exc}") from exc
+
+    @staticmethod
+    def _format_memory_context(memory_context: Optional[Dict[str, Any]]) -> str:
+        if not memory_context:
+            return "None"
+
+        sections: List[str] = []
+        episodes = memory_context.get("episodic") or []
+        if episodes:
+            sections.append(
+                "Past Episodes:\n" + "\n".join(f"- {ep}" for ep in episodes)
+            )
+
+        if memory_context.get("semantic_available", True):
+            semantic = memory_context.get("semantic") or []
+            if semantic:
+                sections.append(
+                    "Relevant Knowledge:\n" + "\n".join(f"- {s}" for s in semantic)
+                )
+        else:
+            sections.append("Semantic Memory: unavailable (ChromaDB offline).")
+
+        procedures = memory_context.get("procedural") or []
+        if procedures:
+            proc_lines = []
+            for p in procedures:
+                steps_str = " -> ".join(p.get("steps_template") or [])
+                proc_lines.append(
+                    f"- {p.get('procedure_key')} (v{p.get('version')}): "
+                    f"{p.get('description')} | Steps: {steps_str}"
+                )
+            sections.append("Approved Procedures:\n" + "\n".join(proc_lines))
+
+        return "\n".join(sections) if sections else "None"

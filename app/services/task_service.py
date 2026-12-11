@@ -1,7 +1,7 @@
-"""TaskService: manages tasks, session state, execution logs, and agent runs."""
+"""TaskService: manages tasks, session state, memory integration, execution logs, and agent runs."""
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
 from sqlalchemy import desc
@@ -18,7 +18,10 @@ from app.db.models import (
     TaskModel,
 )
 from app.llm.factory import get_llm_provider
-from app.memory.base import MemoryItem
+from app.memory.base import MemoryItem, MemoryQuery
+from app.memory.episodic import EpisodeRecord, PostgresEpisodicMemory
+from app.memory.procedural import PostgresProceduralMemory
+from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
 from app.schemas.feedback import FeedbackCreateRequest
 from app.tools.registry import ToolRegistry
@@ -31,7 +34,7 @@ class TaskNotFoundError(Exception):
 
 
 class TaskService:
-    """Coordinates persistence and agent orchestration for tasks."""
+    """Coordinates persistence, memory retrieval/recording, and agent orchestration."""
 
     def __init__(
         self,
@@ -39,11 +42,17 @@ class TaskService:
         settings: Settings,
         tool_registry: ToolRegistry,
         working_memory: WorkingMemory,
+        semantic_memory: SemanticMemoryStore,
+        episodic_memory: PostgresEpisodicMemory,
+        procedural_memory: PostgresProceduralMemory,
     ) -> None:
         self._db = db
         self._settings = settings
         self._tools = tool_registry
         self._working_memory = working_memory
+        self._semantic_memory = semantic_memory
+        self._episodic_memory = episodic_memory
+        self._procedural_memory = procedural_memory
 
     def get_or_create_session(self, session_id: Optional[str] = None) -> SessionModel:
         if session_id:
@@ -69,6 +78,8 @@ class TaskService:
             status="created",
         )
         self._db.add(task)
+        # Flush so task.id is guaranteed to be populated before referencing it
+        self._db.flush()
         self._db.add(
             ConversationMessageModel(
                 session_id=session.id,
@@ -80,6 +91,132 @@ class TaskService:
         self._db.commit()
         self._db.refresh(task)
         return task
+
+    def _retrieve_memory_context(
+        self, task: TaskModel
+    ) -> Tuple[Dict[str, Any], List[str]]:
+        """Retrieve bounded episodic, semantic, and procedural context before planning."""
+        max_chars = self._settings.memory_max_context_chars
+        used_chars = 0
+
+        episodic_snippets: List[str] = []
+        try:
+            ep_items = self._episodic_memory.retrieve(
+                MemoryQuery(
+                    query_text=task.goal,
+                    session_id=task.session_id,
+                    top_k=self._settings.memory_episodic_top_k,
+                )
+            )
+            for item in ep_items:
+                snippet = item.content[:400]
+                if used_chars + len(snippet) > max_chars:
+                    break
+                episodic_snippets.append(snippet)
+                used_chars += len(snippet)
+        except Exception as exc:
+            logger.warning("Episodic memory retrieval failed: %s", exc)
+
+        semantic_snippets: List[str] = []
+        semantic_available = False
+        try:
+            semantic_available = self._semantic_memory.health_check()
+            if semantic_available:
+                sem_items = self._semantic_memory.retrieve(
+                    MemoryQuery(
+                        query_text=task.goal,
+                        top_k=self._settings.memory_semantic_top_k,
+                    )
+                )
+                for item in sem_items:
+                    snippet = item.content[:350]
+                    if used_chars + len(snippet) > max_chars:
+                        break
+                    semantic_snippets.append(snippet)
+                    used_chars += len(snippet)
+        except Exception as exc:
+            logger.warning("Semantic memory retrieval failed: %s", exc)
+            semantic_available = False
+
+        procedural_entries: List[Dict[str, Any]] = []
+        reused_keys: List[str] = []
+        try:
+            procs = self._procedural_memory.find_matching_procedures(
+                goal=task.goal,
+                limit=self._settings.memory_procedural_top_k,
+            )
+            for p in procs:
+                procedural_entries.append(
+                    {
+                        "procedure_key": p.procedure_key,
+                        "version": p.version,
+                        "description": p.description[:250],
+                        "steps_template": p.steps_template[:6],
+                    }
+                )
+                reused_keys.append(p.procedure_key)
+        except Exception as exc:
+            logger.warning("Procedural memory retrieval failed: %s", exc)
+
+        context = {
+            "episodic": episodic_snippets,
+            "semantic": semantic_snippets,
+            "semantic_available": semantic_available,
+            "procedural": procedural_entries,
+        }
+        return context, reused_keys
+
+    def _persist_post_execution_memory(
+        self, task: TaskModel, reused_keys: List[str]
+    ) -> None:
+        """Record episodic outcome, update reused procedure stats, and store semantic insight."""
+        plan_steps = task.plan_json or []
+        plan_summary = "; ".join(
+            str(step.get("description", "")) for step in plan_steps[:6]
+        ) or "No plan steps recorded."
+        response_summary = (task.final_response or "")[:500] or None
+
+        try:
+            self._episodic_memory.record_episode(
+                EpisodeRecord(
+                    task_id=task.id,
+                    session_id=task.session_id,
+                    goal=task.goal,
+                    plan_summary=plan_summary[:1000],
+                    outcome=task.status,
+                    final_response_summary=response_summary,
+                    evaluation_json=task.evaluation_json,
+                    reflection_json=task.reflection_json,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Failed to persist episodic record for task %s: %s", task.id, exc)
+
+        # Update procedure outcome stats only when task reached a terminal outcome
+        if task.status in ("completed", "failed") and reused_keys:
+            succeeded = task.status == "completed"
+            for key in reused_keys:
+                self._procedural_memory.record_procedure_outcome(
+                    procedure_key=key,
+                    succeeded=succeeded,
+                )
+
+        # Store concise semantic insight only for verified completed tasks
+        if task.status == "completed" and response_summary:
+            try:
+                if self._semantic_memory.health_check():
+                    insight = f"Goal: {task.goal[:200]} | Outcome: {response_summary[:300]}"
+                    self._semantic_memory.store(
+                        MemoryItem(
+                            memory_type="semantic",
+                            content=insight,
+                            session_id=task.session_id,
+                            task_id=task.id,
+                            metadata={"source": "task_completion"},
+                        )
+                    )
+            except Exception as exc:
+                logger.warning("Semantic memory store skipped (%s)", exc)
 
     def submit_task(
         self,
@@ -127,6 +264,9 @@ class TaskService:
             )
         )
 
+        # Retrieve memory context before planning
+        memory_context, reused_keys = self._retrieve_memory_context(task)
+
         try:
             final_state = orchestrator.run(
                 task_id=task.id,
@@ -134,6 +274,8 @@ class TaskService:
                 goal=task.goal,
                 conversation_context=context,
                 approved_external_tools=approved_external_tools,
+                memory_context=memory_context,
+                reused_procedure_keys=reused_keys,
             )
 
             task.plan_json = final_state.get("plan")
@@ -168,10 +310,14 @@ class TaskService:
 
             self._db.commit()
             self._db.refresh(task)
+
+            # Persist post-execution episodic, procedural, and semantic updates
+            self._persist_post_execution_memory(task, reused_keys)
             return task
 
         except Exception as exc:
             logger.exception("Unhandled error running task %s: %s", task.id, exc)
+            self._db.rollback()
             task.status = "failed"
             task.error_message = str(exc)
             task.final_response = f"Execution failed: {exc}"
@@ -188,6 +334,7 @@ class TaskService:
             )
             self._db.commit()
             self._db.refresh(task)
+            self._persist_post_execution_memory(task, reused_keys)
             return task
 
     def get_task(self, task_id: str) -> TaskModel:
@@ -235,4 +382,9 @@ class TaskService:
         self._db.add(feedback)
         self._db.commit()
         self._db.refresh(feedback)
+
+        summary = f"Rating {payload.rating}/5"
+        if payload.comment:
+            summary += f": {payload.comment[:200]}"
+        self._episodic_memory.update_feedback_summary(task_id=task_id, feedback_summary=summary)
         return feedback

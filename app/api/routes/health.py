@@ -23,7 +23,7 @@ def health_check(
     settings: Settings = Depends(get_settings),
     semantic_memory: SemanticMemoryStore = Depends(get_semantic_memory),
 ) -> Dict[str, Any]:
-    """Report backend, MySQL, Ollama, and ChromaDB readiness."""
+    """Report backend, PostgreSQL, Ollama, and ChromaDB readiness."""
     db_ok = False
     db_error = None
     try:
@@ -40,7 +40,7 @@ def health_check(
         "status": "ok" if (db_ok and llm_status.get("reachable")) else "degraded",
         "app_name": settings.app_name,
         "version": settings.app_version,
-        "database": {"connected": db_ok, "error": db_error},
+        "database": {"backend": "postgresql", "connected": db_ok, "error": db_error},
         "llm": llm_status,
         "chromadb": {"ready": chroma_ok},
     }
