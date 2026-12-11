@@ -18,6 +18,7 @@ from app.evaluation import (
     EvaluationReportService,
     EvaluationRunner,
     EvaluationScorer,
+    PerformanceBenchmarkService,
     RegressionService,
 )
 from app.learning.job_manager import BackgroundJobManager
@@ -196,6 +197,21 @@ def get_regression_service(
 ) -> RegressionService:
     """Provide a request-scoped RegressionService."""
     return RegressionService(db=db)
+
+
+def get_performance_benchmark_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> PerformanceBenchmarkService:
+    """Provide a request-scoped PerformanceBenchmarkService."""
+    safety = SafetyPolicy(allowed_tools=settings.allowed_tools)
+    tool_registry = build_tool_registry(safety_policy=safety, settings=settings, db=db)
+    return PerformanceBenchmarkService(
+        db=db,
+        tool_registry=tool_registry,
+        safety_policy=safety,
+        settings=settings,
+    )
 
 
 def get_evaluation_runner(

@@ -511,3 +511,43 @@ def get_strategy_trends(
     """Return historical strategy performance snapshots."""
     rows = PostgresStrategyOptimizer(db).get_strategy_trends(limit=limit)
     return [StrategyTrendResponse.model_validate(r) for r in rows]
+
+
+@router.get("/failures")
+def list_failure_patterns(
+    limit: int = Query(default=25, ge=1, le=100),
+    current_user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return user-isolated recurring failure patterns and safe recovery recommendations."""
+    from app.learning.failure_learner import FailureLearner
+
+    return FailureLearner(db).list_failure_patterns(user_id=current_user.id, limit=limit)
+
+
+@router.get("/procedures/diagnostics")
+def get_procedure_diagnostics(
+    current_user: UserModel = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return procedure reliability, failure counts, and obsolete/conflicting diagnostics."""
+    from app.memory.procedural import PostgresProceduralMemory
+
+    return PostgresProceduralMemory(db).get_diagnostics(
+        user_id=current_user.id,
+        is_admin=(current_user.role in ("operator", "admin")),
+    )
+
+
+@router.get("/lifecycle")
+def get_learning_lifecycle(
+    limit: int = Query(default=25, ge=1, le=100),
+    current_user: UserModel = Depends(get_current_user),
+    service: LearningService = Depends(get_learning_service),
+):
+    """Return bounded Phase 10 self-improvement lifecycle overview."""
+    return service.get_lifecycle_overview(
+        user_id=current_user.id,
+        is_admin=(current_user.role in ("operator", "admin")),
+        limit=limit,
+    )

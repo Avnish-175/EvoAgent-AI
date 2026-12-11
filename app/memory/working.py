@@ -1,7 +1,8 @@
 """Working Memory: short-term, session-scoped scratchpad for active task context."""
 
 from collections import defaultdict
-from typing import Dict, List, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Optional, Set
 
 from app.memory.base import BaseMemoryStore, MemoryItem, MemoryQuery
 
@@ -18,8 +19,55 @@ class WorkingMemory(BaseMemoryStore):
         bucket = self._store[key]
         bucket.append(item)
         if len(bucket) > self._max_items:
-            self._store[key] = bucket[-self._max_items :]
+            self.compact_context(key, max_entries=self._max_items)
         return item.id
+
+    def compact_context(
+        self,
+        session_id: str,
+        max_entries: Optional[int] = None,
+        preserve_keys: Optional[Set[str]] = None,
+    ) -> int:
+        """Trim excess intermediate items while preserving active task and approval continuation state."""
+        limit = max_entries or self._max_items
+        bucket = self._store.get(session_id, [])
+        if len(bucket) <= limit:
+            return 0
+        protected_ids = set(preserve_keys or set())
+        preserved = [
+            m for m in bucket
+            if m.id in protected_ids or bool((m.metadata or {}).get("preserve_for_approval"))
+        ]
+        others = [m for m in bucket if m not in preserved]
+        keep_others = max(0, limit - len(preserved))
+        compacted = (preserved + others[-keep_others:]) if keep_others > 0 else preserved[-limit:]
+        removed = len(bucket) - len(compacted)
+        self._store[session_id] = compacted
+        return max(0, removed)
+
+    def prune_expired(
+        self,
+        max_age_seconds: int = 3600,
+        preserve_keys: Optional[Set[str]] = None,
+    ) -> int:
+        """Remove expired working memory items without deleting approval-continuation items."""
+        cutoff = datetime.now(timezone.utc) - timedelta(seconds=max_age_seconds)
+        protected_ids = set(preserve_keys or set())
+        removed_total = 0
+        for sid, bucket in list(self._store.items()):
+            kept: List[MemoryItem] = []
+            for m in bucket:
+                is_protected = m.id in protected_ids or bool((m.metadata or {}).get("preserve_for_approval"))
+                ts = m.created_at if m.created_at.tzinfo else m.created_at.replace(tzinfo=timezone.utc)
+                if is_protected or ts >= cutoff:
+                    kept.append(m)
+                else:
+                    removed_total += 1
+            if kept:
+                self._store[sid] = kept
+            else:
+                self._store.pop(sid, None)
+        return removed_total
 
     def retrieve(self, query: MemoryQuery) -> List[MemoryItem]:
         key = query.session_id or "global"

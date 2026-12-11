@@ -11,6 +11,7 @@ from app.evaluation.dataset_service import (
     is_builtin_dataset,
 )
 from app.evaluation.engine import EvaluationEngine
+from app.evaluation.performance_service import PerformanceBenchmarkService, PerformanceRunNotFoundError
 from app.evaluation.report_service import EvaluationReportService, EvaluationRunNotFoundError
 from app.evaluation.regression_service import RegressionReportNotFoundError, RegressionService
 from app.evaluation.runner import EvaluationConflictError, EvaluationRunner
@@ -29,6 +30,8 @@ __all__ = [
     "EvaluationRunner",
     "EvaluationScorer",
     "EvaluationValidationError",
+    "PerformanceBenchmarkService",
+    "PerformanceRunNotFoundError",
     "RegressionReportNotFoundError",
     "RegressionService",
     "ensure_builtin_benchmarks",

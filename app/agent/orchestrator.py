@@ -94,17 +94,19 @@ class AgentOrchestrator:
                 memory_context=state.get("memory_context"),
             )
             plan_dicts = [step.model_dump() for step in plan_steps]
+            rationale = dict(self._planner.last_planning_rationale or {})
             logs.append(
                 {
                     "step_index": len(logs),
                     "phase": "planner",
                     "status": "success",
-                    "summary": f"Created {len(plan_steps)}-step execution plan.",
-                    "details_json": {"plan": plan_dicts},
+                    "summary": f"Created {len(plan_steps)}-step execution plan ({rationale.get('selected_approach', 'standard')}).",
+                    "details_json": {"plan": plan_dicts, "planning_rationale": rationale},
                 }
             )
             return {
                 "plan": plan_dicts,
+                "planning_rationale": rationale,
                 "status": "running",
                 "planning_attempts": self._planner.last_attempts,
                 "llm_calls": state.get("llm_calls", 0) + self._planner.last_llm_calls,

@@ -83,3 +83,6 @@ class AgentGraphState(TypedDict, total=False):
     planning_attempts: int
     evaluation_attempts: int
     memory_retrieval_count: int
+
+    # Phase 10 adaptive planning rationale
+    planning_rationale: Dict[str, Any]

@@ -85,6 +85,7 @@ class HybridMemoryRetriever:
         goal: str,
         user_id: Optional[str],
         session_id: Optional[str],
+        available_tools: Optional[Set[str]] = None,
     ) -> Tuple[Dict[str, Any], List[str], int]:
         """Retrieve ranked, deduplicated, bounded context across all memory tiers."""
         goal_tokens = _tokens(goal)
@@ -92,6 +93,7 @@ class HybridMemoryRetriever:
         used_chars = 0
         seen_signatures: Set[str] = set()
         retrieval_count = 0
+        provenance_summary: List[Dict[str, Any]] = []
 
         def _is_duplicate(text: str) -> bool:
             sig = " ".join(sorted(list(_tokens(text)))[:8])
@@ -101,14 +103,17 @@ class HybridMemoryRetriever:
                 seen_signatures.add(sig)
             return False
 
-        # 1. Prioritize approved global & user-owned procedures
+        # 1. Prioritize approved, reliable global & user-owned procedures
         procedural_entries: List[Dict[str, Any]] = []
+        avoided_procedures: List[Dict[str, Any]] = []
         reused_keys: List[str] = []
         try:
             procs = self._procedural.find_matching_procedures(
                 goal=goal,
                 user_id=user_id,
+                available_tools=available_tools,
                 limit=self._settings.memory_procedural_top_k,
+                exclude_unreliable=True,
             )
             for p in procs:
                 procedural_entries.append(
@@ -116,12 +121,38 @@ class HybridMemoryRetriever:
                         "provenance": "approved_procedure",
                         "procedure_key": p.procedure_key,
                         "version": p.version,
+                        "confidence": p.confidence_score,
+                        "success_rate": p.success_rate,
                         "description": p.description[:250],
                         "steps_template": p.steps_template[:6],
                     }
                 )
                 reused_keys.append(p.procedure_key)
+                provenance_summary.append(
+                    {"tier": "procedural", "key": p.procedure_key, "version": p.version, "confidence": p.confidence_score}
+                )
                 retrieval_count += 1
+
+            all_procs = self._procedural.find_matching_procedures(
+                goal=goal,
+                user_id=user_id,
+                available_tools=None,
+                limit=self._settings.memory_procedural_top_k + 2,
+                exclude_unreliable=False,
+            )
+            for p in all_procs:
+                if p.procedure_key not in reused_keys and (
+                    p.is_unreliable or p.failure_count > p.success_count or (p.usage_count >= 2 and p.success_rate < 0.4)
+                ):
+                    avoided_procedures.append(
+                        {
+                            "procedure_key": p.procedure_key,
+                            "version": p.version,
+                            "failure_count": p.failure_count,
+                            "success_rate": p.success_rate,
+                            "reason": "Repeatedly failing or unreliable procedure",
+                        }
+                    )
         except Exception as exc:
             logger.warning("Procedural memory retrieval failed: %s", exc)
 
@@ -139,12 +170,13 @@ class HybridMemoryRetriever:
             scored_eps: List[Tuple[float, MemoryItem]] = []
             for item in ep_items:
                 outcome = (item.metadata or {}).get("outcome", "")
-                if outcome == "failed":
-                    # Never retrieve failed experiences as successful examples
+                if outcome in ("failed", "interrupted"):
+                    # Never retrieve failed/interrupted experiences as successful examples
                     continue
                 eval_json = (item.metadata or {}).get("evaluation_json") or {}
                 succeeded = outcome == "completed" and bool(eval_json.get("task_succeeded", False))
-                success_sig = 1.0 if succeeded else 0.3
+                partial = outcome == "partial"
+                success_sig = 1.0 if succeeded else (0.5 if partial else 0.3)
                 score = self.score_candidate(
                     goal_tokens=goal_tokens,
                     text=item.content,
@@ -183,11 +215,14 @@ class HybridMemoryRetriever:
                 for rank_idx, item in enumerate(sem_items):
                     meta = item.metadata or {}
                     src = meta.get("source_type", "fact")
-                    prov = (
-                        "consolidated_insight"
-                        if src == "consolidated_experience"
-                        else ("fact" if src == "task_completion" else "unvalidated_observation")
-                    )
+                    if src in ("web_research", "document_extract", "untrusted"):
+                        prov = "untrusted_observation"
+                    elif src == "consolidated_experience":
+                        prov = "consolidated_insight"
+                    elif src == "task_completion":
+                        prov = "fact"
+                    else:
+                        prov = "unvalidated_observation"
                     sim = 1.0 - (rank_idx / total)
                     score = self.score_candidate(
                         goal_tokens=goal_tokens,
@@ -210,11 +245,28 @@ class HybridMemoryRetriever:
             logger.warning("Semantic memory retrieval failed: %s", exc)
             semantic_available = False
 
+        failure_warnings: List[Dict[str, Any]] = []
+        try:
+            db_sess = getattr(self._episodic, "_db", None)
+            if db_sess is not None and user_id:
+                from app.learning.failure_learner import FailureLearner
+
+                failure_warnings = FailureLearner(db_sess).retrieve_relevant_failures(
+                    goal=goal,
+                    user_id=user_id,
+                    limit=3,
+                )
+        except Exception as exc:
+            logger.warning("Failure pattern retrieval failed: %s", exc)
+
         context = {
             "episodic": episodic_snippets,
             "semantic": semantic_snippets,
             "semantic_available": semantic_available,
             "procedural": procedural_entries,
+            "avoided_procedures": avoided_procedures,
+            "failure_warnings": failure_warnings,
+            "provenance_summary": provenance_summary,
             "retrieval_count": retrieval_count,
         }
         return context, reused_keys, retrieval_count

@@ -363,3 +363,133 @@ class EvaluationTrendsResponse(BaseModel):
     difficulty_trends: Dict[str, List[CategoryTrendPoint]] = Field(default_factory=dict)
     regression_frequency: RegressionFrequencySummary
     version_changes: List[VersionChangeEvent] = Field(default_factory=list)
+
+
+PerformanceBenchmarkType = Literal[
+    "deterministic_tool",
+    "memory_retrieval",
+    "llm_planning",
+    "multi_step_workflow",
+    "document_data_processing",
+]
+
+
+class PerformanceBenchmarkStartRequest(BaseModel):
+    benchmark_type: PerformanceBenchmarkType
+    warmup_iterations: int = Field(default=1, ge=0, le=5)
+    iterations: int = Field(default=5, ge=1, le=25)
+    max_duration_seconds: float = Field(default=15.0, ge=1.0, le=60.0)
+    use_live_llm: bool = False
+    agent_version: Optional[str] = Field(default=None, max_length=64)
+    strategy_version: Optional[str] = Field(default=None, max_length=64)
+    latency_warn_ms: Optional[float] = Field(default=None, gt=0.0, le=60000.0)
+    memory_warn_mb: Optional[float] = Field(default=None, gt=0.0, le=16384.0)
+
+
+class LatencyStats(BaseModel):
+    sample_count: int
+    small_sample: bool = True
+    avg_ms: Optional[float] = None
+    median_ms: Optional[float] = None
+    p95_ms: Optional[float] = None
+    min_ms: Optional[float] = None
+    max_ms: Optional[float] = None
+
+
+class StageDurationsMs(BaseModel):
+    planning_ms: float = 0.0
+    tool_execution_ms: float = 0.0
+    evaluation_ms: float = 0.0
+    reflection_ms: float = 0.0
+    memory_retrieval_ms: float = 0.0
+    slowest_stage: Optional[str] = None
+
+
+class ResourceSnapshot(BaseModel):
+    cpu_time_ms: float = 0.0
+    cpu_utilization_pct: Optional[float] = None
+    rss_mb: Optional[float] = None
+    peak_rss_mb: Optional[float] = None
+    active_task_count: int = 0
+    running_background_jobs: int = 0
+    gpu_available: bool = False
+    gpu_note: str = "Unavailable (CPU-only runtime; GPU monitoring not enabled)."
+
+
+class LLMUsageSummary(BaseModel):
+    llm_calls: int = 0
+    prompt_tokens: Optional[int] = None
+    completion_tokens: Optional[int] = None
+    total_tokens: Optional[int] = None
+    tokens_available: bool = False
+
+
+class ExecutionCounters(BaseModel):
+    tool_executions: int = 0
+    tool_failures: int = 0
+    retries: int = 0
+    timeouts: int = 0
+
+
+class PerformanceBenchmarkRunResponse(BaseModel):
+    run_id: str
+    user_id: str
+    benchmark_type: PerformanceBenchmarkType
+    status: Literal["completed", "partial", "failed"]
+    warmup_iterations: int
+    iterations: int
+    total_duration_ms: float
+    latency: LatencyStats
+    stages: StageDurationsMs
+    resources: ResourceSnapshot
+    llm_usage: LLMUsageSummary
+    counters: ExecutionCounters
+    warnings: List[str] = Field(default_factory=list)
+    agent_version: Optional[str] = None
+    strategy_version: Optional[str] = None
+    use_live_llm: bool = False
+    started_at: datetime
+    completed_at: datetime
+
+
+class PerformanceCompareRequest(BaseModel):
+    baseline_run_id: str = Field(..., min_length=1, max_length=36)
+    candidate_run_id: str = Field(..., min_length=1, max_length=36)
+
+
+class PerformanceComparisonResponse(BaseModel):
+    comparable: bool
+    comparability_status: Literal["comparable", "not_comparable"]
+    comparability_reasons: List[str] = Field(default_factory=list)
+    verdict: Literal["improved", "regressed", "unchanged", "inconclusive"]
+    baseline: PerformanceBenchmarkRunResponse
+    candidate: PerformanceBenchmarkRunResponse
+    avg_latency_delta_ms: Optional[float] = None
+    p95_latency_delta_ms: Optional[float] = None
+    rss_delta_mb: Optional[float] = None
+    llm_calls_delta: int = 0
+    total_tokens_delta: Optional[int] = None
+    slowest_stage_baseline: Optional[str] = None
+    slowest_stage_candidate: Optional[str] = None
+    warnings: List[str] = Field(default_factory=list)
+
+
+class PerformanceTrendPoint(BaseModel):
+    run_id: str
+    benchmark_type: str
+    avg_ms: Optional[float] = None
+    p95_ms: Optional[float] = None
+    rss_mb: Optional[float] = None
+    llm_calls: int = 0
+    slowest_stage: Optional[str] = None
+    warnings_count: int = 0
+    agent_version: Optional[str] = None
+    strategy_version: Optional[str] = None
+    started_at: datetime
+
+
+class PerformanceTrendsResponse(BaseModel):
+    total_runs: int
+    timeline: List[PerformanceTrendPoint] = Field(default_factory=list)
+    by_type_avg_ms: Dict[str, Optional[float]] = Field(default_factory=dict)
+    warning_count_total: int = 0

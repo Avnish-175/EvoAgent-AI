@@ -5,11 +5,12 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
 from app.db.models import (
+    AuditLogModel,
     LearningProposalModel,
     LearningVersionModel,
     StrategySnapshotModel,
@@ -27,6 +28,48 @@ class StrategyOptimizerInterface(ABC):
     """Optimizes high-level planning strategies in a versioned, reversible manner."""
 
     @abstractmethod
+    def select_strategy_for_context(
+        self,
+        task_category: str,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Select an active approved strategy for a task category using historical evidence."""
+        preferred_key = (
+            "tool_assisted_planning"
+            if task_category in ("workspace_analysis", "research", "arithmetic")
+            else ("multi_step_decomposition" if task_category == "workflow" else "direct_reasoning_planning")
+        )
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type == "strategy",
+            LearningVersionModel.is_active.is_(True),
+        )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        else:
+            q = q.filter(LearningVersionModel.is_global.is_(True))
+
+        active_rows = q.order_by(desc(LearningVersionModel.version)).all()
+        matched = next((r for r in active_rows if r.artifact_key == preferred_key), None)
+        if matched is not None:
+            payload = matched.payload_json or {}
+            return {
+                "strategy_key": matched.artifact_key,
+                "version": matched.version,
+                "guidance": payload.get("planning_guidance"),
+                "provenance": "active_strategy_version",
+            }
+        return {
+            "strategy_key": preferred_key,
+            "version": None,
+            "guidance": None,
+            "provenance": "default_heuristic",
+        }
+
     def optimize_strategy(
         self, strategy_key: str, recent_task_ids: List[str]
     ) -> LearningArtifactVersion:
@@ -136,10 +179,33 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
         }
 
         created: List[LearningProposalModel] = []
+        recent_regressions = (
+            self._db.query(AuditLogModel)
+            .filter(AuditLogModel.event_type == "regression_report")
+            .order_by(desc(AuditLogModel.created_at))
+            .limit(10)
+            .all()
+        )
+        regression_count = sum(
+            1 for r in recent_regressions if (r.metadata_json or {}).get("verdict") == "regression"
+        )
+        recent_perf = (
+            self._db.query(AuditLogModel)
+            .filter(AuditLogModel.event_type == "performance_benchmark_run")
+            .order_by(desc(AuditLogModel.created_at))
+            .limit(10)
+            .all()
+        )
+        perf_warnings = sum(
+            len((r.metadata_json or {}).get("warnings") or []) for r in recent_perf
+        )
+
         for item in metrics:
             if item.total_uses < self._min_evidence:
                 continue
-            if item.success_rate >= 0.65:
+            if item.success_rate >= 0.65 and regression_count == 0:
+                continue
+            if item.success_rate >= 0.85:
                 continue
             if item.strategy_key in existing_pending:
                 continue
@@ -150,8 +216,9 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
                 title=f"Strategy Tuning: {item.strategy_key.replace('_', ' ').title()}",
                 description=(
                     f"Observed {item.failed_uses} failures out of {item.total_uses} tasks "
-                    f"({int(item.success_rate * 100)}% success rate). "
-                    "Recommend adding an explicit verification step in planning."
+                    f"({int(item.success_rate * 100)}% success rate; {regression_count} recent regression(s), "
+                    f"{perf_warnings} performance warning(s)). "
+                    "Recommend adding an explicit verification step in planning (correlation only; requires review)."
                 ),
                 proposed_version=(item.active_version or 0) + 1,
                 status="pending",
@@ -163,6 +230,9 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
                     "successful_uses": item.successful_uses,
                     "failed_uses": item.failed_uses,
                     "success_rate": item.success_rate,
+                    "recent_regressions": regression_count,
+                    "recent_performance_warnings": perf_warnings,
+                    "correlation_only_requires_human_approval": True,
                 },
                 payload_json={
                     "strategy_key": item.strategy_key,
@@ -183,6 +253,48 @@ class PostgresStrategyOptimizer(StrategyOptimizerInterface):
             for p in created:
                 self._db.refresh(p)
         return created
+
+    def select_strategy_for_context(
+        self,
+        task_category: str,
+        user_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Select an active approved strategy for a task category using historical evidence."""
+        preferred_key = (
+            "tool_assisted_planning"
+            if task_category in ("workspace_analysis", "research", "arithmetic")
+            else ("multi_step_decomposition" if task_category == "workflow" else "direct_reasoning_planning")
+        )
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type == "strategy",
+            LearningVersionModel.is_active.is_(True),
+        )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        else:
+            q = q.filter(LearningVersionModel.is_global.is_(True))
+
+        active_rows = q.order_by(desc(LearningVersionModel.version)).all()
+        matched = next((r for r in active_rows if r.artifact_key == preferred_key), None)
+        if matched is not None:
+            payload = matched.payload_json or {}
+            return {
+                "strategy_key": matched.artifact_key,
+                "version": matched.version,
+                "guidance": payload.get("planning_guidance"),
+                "provenance": "active_strategy_version",
+            }
+        return {
+            "strategy_key": preferred_key,
+            "version": None,
+            "guidance": None,
+            "provenance": "default_heuristic",
+        }
 
     def optimize_strategy(
         self, strategy_key: str, recent_task_ids: List[str]

@@ -88,6 +88,25 @@ class LearningService:
 
             exp_score = self._experience_evaluator.evaluate_experience(task_id)
 
+            # Negative feedback reduces confidence on reused procedures without deleting history
+            if feedback_signal is not None and (
+                feedback_signal.rating <= 2 or not feedback_signal.is_helpful
+            ):
+                from app.db.models import TaskModel
+                from app.memory.procedural import PostgresProceduralMemory
+
+                task_row = self._db.query(TaskModel).filter(TaskModel.id == task_id).first()
+                reused_info = ((task_row.evaluation_json or {}).get("adaptive_intelligence") or {}).get("planning_rationale", {}).get("reused_procedures", []) if task_row else []
+                proc_mem = PostgresProceduralMemory(self._db)
+                for proc in reused_info:
+                    pkey = proc.get("procedure_key")
+                    if pkey:
+                        proc_mem.record_procedure_outcome(
+                            procedure_key=pkey,
+                            succeeded=False,
+                            user_id=user_id,
+                        )
+
             skill_proposals: List[LearningProposalModel] = []
             workflow_proposals: List[LearningProposalModel] = []
             if exp_score.is_validated_for_learning:
@@ -582,4 +601,78 @@ class LearningService:
                     "description": "Tracks strategy performance and recommends pending planning improvements.",
                 },
             },
+        }
+
+    def get_lifecycle_overview(
+        self,
+        user_id: Optional[str] = None,
+        is_admin: bool = False,
+        limit: int = 25,
+    ) -> Dict[str, Any]:
+        """Return a bounded view of the Phase 10 controlled self-improvement lifecycle."""
+        from app.db.models import AuditLogModel
+        from app.learning.failure_learner import FailureLearner
+        from app.memory.procedural import PostgresProceduralMemory
+
+        scoped_uid = None if is_admin else user_id
+        proposals, _ = self.list_proposals(user_id=scoped_uid, limit=limit)
+        versions, _ = self.list_versions(user_id=scoped_uid, limit=limit)
+        proc_diag = PostgresProceduralMemory(self._db).get_diagnostics(
+            user_id=user_id, is_admin=is_admin
+        )
+        failures = FailureLearner(self._db).list_failure_patterns(user_id=user_id, limit=limit)
+
+        reg_q = self._db.query(AuditLogModel).filter(
+            AuditLogModel.event_type == "regression_report"
+        )
+        if not is_admin and user_id is not None:
+            reg_q = reg_q.filter(AuditLogModel.actor_user_id == user_id)
+        reg_rows = reg_q.order_by(desc(AuditLogModel.created_at)).limit(10).all()
+
+        return {
+            "proposals": [
+                {
+                    "id": p.id,
+                    "artifact_type": p.artifact_type,
+                    "artifact_key": p.artifact_key,
+                    "title": p.title,
+                    "status": p.status,
+                    "proposed_version": p.proposed_version,
+                    "confidence_score": p.confidence_score,
+                    "evidence_count": p.evidence_count,
+                    "supporting_episode_ids": p.supporting_episode_ids or [],
+                    "evidence_summary": p.evidence_summary_json or {},
+                    "reviewed_by": p.reviewed_by,
+                    "created_at": p.created_at,
+                }
+                for p in proposals
+            ],
+            "versions": [
+                {
+                    "id": v.id,
+                    "artifact_type": v.artifact_type,
+                    "artifact_key": v.artifact_key,
+                    "version": v.version,
+                    "parent_version_id": v.parent_version_id,
+                    "is_active": v.is_active,
+                    "status": v.status,
+                    "confidence_score": v.confidence_score,
+                    "activated_by": v.activated_by,
+                    "activated_at": v.activated_at,
+                    "rollback_reason": v.rollback_reason,
+                }
+                for v in versions
+            ],
+            "procedure_diagnostics": proc_diag,
+            "failure_patterns": failures,
+            "baseline_comparisons": [
+                {
+                    "report_id": r.id,
+                    "verdict": (r.metadata_json or {}).get("verdict"),
+                    "comparable": (r.metadata_json or {}).get("comparable"),
+                    "overall_score_delta": (r.metadata_json or {}).get("overall_score_delta"),
+                    "created_at": r.created_at,
+                }
+                for r in reg_rows
+            ],
         }

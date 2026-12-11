@@ -38,6 +38,7 @@ class TaskPlanner:
         self._max_attempts = max(1, max_attempts)
         self.last_attempts: int = 0
         self.last_llm_calls: int = 0
+        self.last_planning_rationale: Dict[str, Any] = {}
 
     def _try_deterministic_simple_plan(
         self, goal: str, allowed_tool_names: Set[str]
@@ -77,7 +78,25 @@ class TaskPlanner:
         # Deterministic fast path for simple arithmetic
         fast_plan = self._try_deterministic_simple_plan(goal, allowed_tool_names)
         if fast_plan is not None:
+            self.last_planning_rationale = {
+                "task_category": "arithmetic",
+                "complexity": "low",
+                "selected_approach": "deterministic_fast_path",
+                "selected_strategy": "deterministic_fast_path",
+                "fast_path_used": True,
+                "reused_procedures": [],
+                "avoided_procedures": [],
+                "failure_warnings_count": 0,
+                "provenance_sources": [],
+                "reason": "Goal matched deterministic arithmetic fast path; avoided unnecessary LLM call.",
+            }
             return fast_plan
+
+        self.last_planning_rationale = self._build_planning_rationale(
+            goal=goal,
+            allowed_tool_names=allowed_tool_names,
+            memory_context=memory_context,
+        )
 
         tool_descriptions = "\n".join(
             f"- {t['name']}: {t['description']} (schema: {t.get('input_schema', {})})"
@@ -243,4 +262,93 @@ class TaskPlanner:
                 + "\n".join(f"- {g}" for g in strategy_guidance)
             )
 
-        return "\n".join(sections) if sections else "None"
+        avoided = memory_context.get("avoided_procedures") or []
+        if avoided:
+            sections.append(
+                "Avoided Unreliable Procedures (DO NOT REUSE):\n"
+                + "\n".join(
+                    f"- {a.get('procedure_key')} (v{a.get('version')}): {a.get('reason')}"
+                    for a in avoided
+                )
+            )
+
+        failures = memory_context.get("failure_warnings") or []
+        if failures:
+            sections.append(
+                "Prior Failure Patterns & Safe Recovery Guidance:\n"
+                + "\n".join(
+                    f"- [{f.get('failure_category')}/{f.get('persistence')}] {f.get('recommendation')}"
+                    for f in failures
+                )
+            )
+
+        corrections = memory_context.get("validated_corrections") or []
+        if corrections:
+            sections.append(
+                "Validated Corrections:\n" + "\n".join(f"- {c}" for c in corrections)
+            )
+
+        formatted = "\n".join(sections) if sections else "None"
+        return formatted[:2500]
+
+    @staticmethod
+    def _build_planning_rationale(
+        goal: str,
+        allowed_tool_names: Set[str],
+        memory_context: Optional[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        lowered = goal.lower()
+        if any(k in lowered for k in ("csv", "json", "pdf", "document", "file", "workspace", "report")):
+            category = "workspace_analysis"
+        elif any(k in lowered for k in ("search", "research", "web", "lookup")):
+            category = "research"
+        elif any(k in lowered for k in ("workflow", "pipeline", "multi-step", "steps")):
+            category = "workflow"
+        else:
+            category = "general_reasoning"
+
+        word_count = len(goal.split())
+        complexity = "high" if word_count >= 20 else ("medium" if word_count >= 8 else "low")
+
+        ctx = memory_context or {}
+        procs = ctx.get("procedural") or []
+        avoided = ctx.get("avoided_procedures") or []
+        failures = ctx.get("failure_warnings") or []
+        strategy_guidance = ctx.get("strategy_guidance") or []
+
+        if procs:
+            approach = "procedural_reuse"
+        elif allowed_tool_names and category in ("workspace_analysis", "research", "workflow"):
+            approach = "tool_assisted"
+        else:
+            approach = "direct_reasoning"
+
+        return {
+            "task_category": category,
+            "complexity": complexity,
+            "selected_approach": approach,
+            "selected_strategy": strategy_guidance[0] if strategy_guidance else approach,
+            "fast_path_used": False,
+            "reused_procedures": [
+                {
+                    "procedure_key": p.get("procedure_key"),
+                    "version": p.get("version"),
+                    "confidence": p.get("confidence"),
+                }
+                for p in procs
+            ],
+            "avoided_procedures": [
+                {
+                    "procedure_key": a.get("procedure_key"),
+                    "reason": a.get("reason"),
+                }
+                for a in avoided
+            ],
+            "failure_warnings_count": len(failures),
+            "provenance_sources": list(ctx.get("provenance_summary") or []),
+            "reason": (
+                f"Selected '{approach}' for {category} ({complexity} complexity) "
+                f"with {len(procs)} approved procedure(s), {len(avoided)} avoided procedure(s), "
+                f"and {len(failures)} failure warning(s)."
+            ),
+        }

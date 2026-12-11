@@ -113,6 +113,29 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
 - **Historical Trends & API/UI (`/api/v1/evaluations/compare`, `/regressions`, `/trends`, `EvaluationPage.jsx`, `BenchmarkPage.jsx`)**:
   - Tracks bounded historical score timelines, category/difficulty trends, regression/improvement frequency, and agent/strategy version transitions per user.
 
+## Phase 9.4: Performance & Resource Benchmarking
+
+- **Performance & Resource Service (`app/evaluation/performance_service.py`)**:
+  - Supports bounded warm-up and measurement runs (`iterations <= 25`, `max_duration_seconds <= 60`) across `deterministic_tool`, `memory_retrieval`, `llm_planning`, `multi_step_workflow`, and `document_data_processing`.
+  - Uses monotonic `time.perf_counter()` for latency stats (`avg`, `median`, `p95`, `min`, `max`, with `small_sample` labeling for `n < 5`) and stage durations (`planning`, `tool_execution`, `evaluation`, `reflection`, `memory_retrieval`), identifying the slowest stage and threshold warnings.
+  - Measures lightweight process CPU time (`time.process_time()`), RSS/peak RSS (stdlib OS APIs; `None` if unsupported), active task count, and background job count. GPU metrics and unexposed LLM token counts are reported honestly as unavailable.
+- **API & UI (`/api/v1/benchmarks/performance/*`, `BenchmarkPage.jsx`)**:
+  - Endpoints: `POST /benchmarks/performance/runs`, `GET /benchmarks/performance/runs`, `GET /benchmarks/performance/runs/{id}`, `POST /benchmarks/performance/compare`, `GET /benchmarks/performance/trends` (all `operator`/`admin` protected).
+  - Never auto-modifies strategies or runs continuous high-frequency polling.
+
+## Phase 10: Advanced Agent Intelligence & Adaptive Self-Learning
+
+- **Adaptive Task Planning (`app/agent/planner.py`, `app/agent/orchestrator.py`)**:
+  - Classifies task category and complexity, preserves deterministic arithmetic fast paths, reuses approved reliable procedures, avoids repeatedly failing procedures, incorporates failure warnings and validated corrections, and records a structured `planning_rationale` with provenance.
+- **Context-Aware Procedural Skills (`app/memory/procedural.py`, `app/learning/skill_learner.py`)**:
+  - Tracks `success_count`, `failure_count`, `required_tools`, `is_unreliable`, and `provenance` separately; adjusts confidence on success/failure/negative feedback and flags unreliable or conflicting procedures without auto-activating unapproved skills.
+- **Failure Learning & Recovery (`app/learning/failure_learner.py`)**:
+  - Categorizes failures (`invalid_plan`, `unavailable_tool`, `execution_error`, `timeout`, `approval_rejection`, `memory_retrieval_problem`, `incomplete_result`), distinguishes transient vs. persistent patterns, recommends safe recovery actions, and preserves strict user isolation.
+- **Memory & Strategy Intelligence (`app/memory/working.py`, `app/memory/retriever.py`, `app/learning/consolidator.py`, `app/learning/strategy_optimizer.py`)**:
+  - Adds bounded working memory compaction/pruning, untrusted-source labeling (`untrusted_observation`), user-scoped experience consolidation, and context-aware strategy selection integrated with Phase 9.3/9.4 signals (correlation only; human approval required).
+- **API & UI (`/api/v1/learning/failures`, `/api/v1/learning/procedures/diagnostics`, `/api/v1/learning/lifecycle`, `ChatPage.jsx`, `LearningPage.jsx`)**:
+  - Surfaces planning rationale, provenance, failure patterns, and procedure reliability diagnostics while preserving RBAC and user isolation.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

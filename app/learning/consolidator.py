@@ -67,13 +67,13 @@ class ExperienceConsolidator:
                 "contradictions_detected": 0,
             }
 
-        # Group by normalized topic key
-        topic_groups: Dict[str, List[EpisodicMemoryModel]] = defaultdict(list)
+        # Group by (user_id, normalized topic key) to preserve strict user isolation
+        topic_groups: Dict[tuple, List[EpisodicMemoryModel]] = defaultdict(list)
         for ep in episodes:
             tokens = sorted(list(_keywords(ep.goal)))[:3]
             if not tokens:
                 continue
-            topic_groups["_".join(tokens)].append(ep)
+            topic_groups[(ep.user_id, "_".join(tokens))].append(ep)
 
         existing_records = self._db.query(ConsolidatedKnowledgeModel).all()
         existing_by_key = {r.knowledge_key: r for r in existing_records}
@@ -82,7 +82,8 @@ class ExperienceConsolidator:
         updated = 0
         contradictions = 0
 
-        for topic_key, group in topic_groups.items():
+        for (uid, topic_key), group in topic_groups.items():
+            user_prefix = f"u:{uid}:" if uid else "g:"
             completed_eps = [
                 e for e in group
                 if e.outcome == "completed"
@@ -94,7 +95,7 @@ class ExperienceConsolidator:
 
             if len(completed_eps) >= self._min_evidence:
                 res = self._upsert_insight(
-                    knowledge_key=f"success:{topic_key}",
+                    knowledge_key=f"{user_prefix}success:{topic_key}",
                     knowledge_type="success_pattern",
                     group=completed_eps,
                     has_contradiction=has_contradiction,
@@ -115,7 +116,7 @@ class ExperienceConsolidator:
 
             if len(failed_eps) >= self._min_evidence:
                 res = self._upsert_insight(
-                    knowledge_key=f"failure:{topic_key}",
+                    knowledge_key=f"{user_prefix}failure:{topic_key}",
                     knowledge_type="failure_cause",
                     group=failed_eps,
                     has_contradiction=has_contradiction,

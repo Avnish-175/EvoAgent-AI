@@ -6,6 +6,18 @@ import { useApiQuery } from "../hooks/useApiQuery";
 import { formatDateTime } from "../utils/formatters";
 
 const DIFFICULTIES = ["easy", "medium", "hard"];
+const PERF_TYPES = [
+  "deterministic_tool",
+  "memory_retrieval",
+  "llm_planning",
+  "multi_step_workflow",
+  "document_data_processing",
+];
+
+function formatMs(val) {
+  if (val === null || val === undefined) return "N/A";
+  return `${Number(val).toFixed(2)} ms`;
+}
 
 function formatScore(score) {
   if (score === null || score === undefined) return "N/A";
@@ -38,6 +50,15 @@ export function BenchmarkPage() {
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
+  const [perfType, setPerfType] = useState("deterministic_tool");
+  const [perfWarmup, setPerfWarmup] = useState(1);
+  const [perfIterations, setPerfIterations] = useState(5);
+  const [perfRunning, setPerfRunning] = useState(false);
+  const [selectedPerfRun, setSelectedPerfRun] = useState(null);
+  const [perfBaselineId, setPerfBaselineId] = useState("");
+  const [perfCandidateId, setPerfCandidateId] = useState("");
+  const [perfComparison, setPerfComparison] = useState(null);
+
   const {
     data: datasets,
     loading: loadingDatasets,
@@ -50,6 +71,16 @@ export function BenchmarkPage() {
     error: runsError,
     refetch: refetchRuns,
   } = useApiQuery(() => agentApi.listBenchmarkRuns(25, 0), []);
+
+  const {
+    data: perfRuns,
+    refetch: refetchPerfRuns,
+  } = useApiQuery(() => agentApi.listPerformanceBenchmarks({ limit: 20 }), []);
+
+  const {
+    data: perfTrends,
+    refetch: refetchPerfTrends,
+  } = useApiQuery(() => agentApi.getPerformanceTrends({ limit: 20 }), []);
 
   useEffect(() => {
     if (datasets && datasets.length > 0 && !selectedDatasetId) {
@@ -127,6 +158,39 @@ export function BenchmarkPage() {
       setActionError(extractApiError(err));
     } finally {
       setComparing(false);
+    }
+  };
+
+  const handleRunPerfBenchmark = async () => {
+    setPerfRunning(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await agentApi.startPerformanceBenchmark({
+        benchmark_type: perfType,
+        warmup_iterations: Number(perfWarmup) || 0,
+        iterations: Number(perfIterations) || 5,
+        agent_version: agentVersion.trim() || null,
+        strategy_version: strategyVersion.trim() || null,
+      });
+      setSelectedPerfRun(res);
+      setActionSuccess(`Performance benchmark (${res.benchmark_type}) finished: ${res.status}`);
+      await Promise.all([refetchPerfRuns(), refetchPerfTrends()]);
+    } catch (err) {
+      setActionError(extractApiError(err));
+    } finally {
+      setPerfRunning(false);
+    }
+  };
+
+  const handleComparePerf = async () => {
+    if (!perfBaselineId || !perfCandidateId) return;
+    setActionError(null);
+    try {
+      const res = await agentApi.comparePerformanceBenchmarks(perfBaselineId, perfCandidateId);
+      setPerfComparison(res);
+    } catch (err) {
+      setActionError(extractApiError(err));
     }
   };
 
@@ -520,6 +584,166 @@ export function BenchmarkPage() {
                 )}
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      <div className="card" style={{ marginTop: "1rem" }}>
+        <h3>Performance &amp; Resource Benchmarking</h3>
+        <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.75rem" }}>
+          <select value={perfType} onChange={(e) => setPerfType(e.target.value)}>
+            {PERF_TYPES.map((t) => (
+              <option key={t} value={t}>{t}</option>
+            ))}
+          </select>
+          <label style={{ fontSize: "0.85rem" }}>
+            Warmup:{" "}
+            <input
+              type="number"
+              min={0}
+              max={5}
+              value={perfWarmup}
+              onChange={(e) => setPerfWarmup(e.target.value)}
+              style={{ width: "4rem" }}
+            />
+          </label>
+          <label style={{ fontSize: "0.85rem" }}>
+            Iterations:{" "}
+            <input
+              type="number"
+              min={1}
+              max={25}
+              value={perfIterations}
+              onChange={(e) => setPerfIterations(e.target.value)}
+              style={{ width: "4rem" }}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleRunPerfBenchmark}
+            disabled={perfRunning}
+          >
+            {perfRunning ? "Running Performance Benchmark..." : "Run Performance Benchmark"}
+          </button>
+        </div>
+
+        <div className="grid-2" style={{ marginBottom: "0.75rem" }}>
+          <div>
+            <h4>Recent Performance Runs</h4>
+            {!perfRuns || perfRuns.length === 0 ? (
+              <p className="muted">No performance runs recorded yet.</p>
+            ) : (
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th>Avg / p95</th>
+                    <th>RSS</th>
+                    <th>Started</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {perfRuns.map((pr) => (
+                    <tr
+                      key={pr.run_id}
+                      onClick={() => setSelectedPerfRun(pr)}
+                      style={{ cursor: "pointer" }}
+                    >
+                      <td>{pr.benchmark_type}</td>
+                      <td><StatusBadge status={pr.status} /></td>
+                      <td>{formatMs(pr.latency?.avg_ms)} / {formatMs(pr.latency?.p95_ms)}</td>
+                      <td>{pr.resources?.rss_mb != null ? `${pr.resources.rss_mb} MiB` : "N/A"}</td>
+                      <td>{formatDateTime(pr.started_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div>
+            <h4>Performance Run Details</h4>
+            {!selectedPerfRun ? (
+              <p className="muted">Select or run a performance benchmark to inspect stage timings and resources.</p>
+            ) : (
+              <div style={{ fontSize: "0.9rem" }}>
+                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+                  <StatusBadge status={selectedPerfRun.status} />
+                  <span>Samples: {selectedPerfRun.latency?.sample_count}{selectedPerfRun.latency?.small_sample ? " (small sample)" : ""}</span>
+                  <span>Slowest Stage: <strong>{selectedPerfRun.stages?.slowest_stage || "N/A"}</strong></span>
+                </div>
+                <div className="muted" style={{ marginBottom: "0.35rem" }}>
+                  Latency — Avg: {formatMs(selectedPerfRun.latency?.avg_ms)} | Median: {formatMs(selectedPerfRun.latency?.median_ms)} | p95: {formatMs(selectedPerfRun.latency?.p95_ms)} | Min/Max: {formatMs(selectedPerfRun.latency?.min_ms)} / {formatMs(selectedPerfRun.latency?.max_ms)}
+                </div>
+                <div className="muted" style={{ marginBottom: "0.35rem" }}>
+                  Resources — CPU: {formatMs(selectedPerfRun.resources?.cpu_time_ms)} | RSS: {selectedPerfRun.resources?.rss_mb != null ? `${selectedPerfRun.resources.rss_mb} MiB` : "N/A"} | Peak RSS: {selectedPerfRun.resources?.peak_rss_mb != null ? `${selectedPerfRun.resources.peak_rss_mb} MiB` : "N/A"} | GPU: {selectedPerfRun.resources?.gpu_available ? "Available" : "Unavailable"}
+                </div>
+                <div className="muted" style={{ marginBottom: "0.35rem" }}>
+                  LLM Calls: {selectedPerfRun.llm_usage?.llm_calls ?? 0} | Tokens: {selectedPerfRun.llm_usage?.tokens_available ? selectedPerfRun.llm_usage.total_tokens : "N/A (not exposed)"} | Tool Executions: {selectedPerfRun.counters?.tool_executions ?? 0} (Failures: {selectedPerfRun.counters?.tool_failures ?? 0})
+                </div>
+                {selectedPerfRun.warnings && selectedPerfRun.warnings.length > 0 && (
+                  <div className="alert alert-error" style={{ marginTop: "0.5rem" }}>
+                    {selectedPerfRun.warnings.join(" ")}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {perfRuns && perfRuns.length >= 2 && (
+          <div style={{ marginTop: "0.75rem" }}>
+            <h4>Compare Performance Runs</h4>
+            <div style={{ display: "flex", gap: "0.75rem", alignItems: "center", flexWrap: "wrap", marginBottom: "0.5rem" }}>
+              <select value={perfBaselineId} onChange={(e) => setPerfBaselineId(e.target.value)}>
+                <option value="">Baseline Performance Run</option>
+                {perfRuns.map((pr) => (
+                  <option key={pr.run_id} value={pr.run_id}>
+                    {pr.benchmark_type} ({formatMs(pr.latency?.avg_ms)}) - {formatDateTime(pr.started_at)}
+                  </option>
+                ))}
+              </select>
+              <select value={perfCandidateId} onChange={(e) => setPerfCandidateId(e.target.value)}>
+                <option value="">Candidate Performance Run</option>
+                {perfRuns.map((pr) => (
+                  <option key={pr.run_id} value={pr.run_id}>
+                    {pr.benchmark_type} ({formatMs(pr.latency?.avg_ms)}) - {formatDateTime(pr.started_at)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleComparePerf}
+                disabled={!perfBaselineId || !perfCandidateId}
+              >
+                Compare Performance
+              </button>
+            </div>
+            {perfComparison && (
+              <div style={{ fontSize: "0.9rem" }}>
+                <StatusBadge status={perfComparison.verdict} />{" "}
+                <span>Comparability: <strong>{perfComparison.comparability_status}</strong></span>{" "}
+                <span>Avg Delta: <strong>{formatMs(perfComparison.avg_latency_delta_ms)}</strong></span>{" "}
+                <span>RSS Delta: <strong>{perfComparison.rss_delta_mb != null ? `${perfComparison.rss_delta_mb} MiB` : "N/A"}</strong></span>
+                {perfComparison.comparability_reasons && perfComparison.comparability_reasons.length > 0 && (
+                  <div className="alert alert-error" style={{ marginTop: "0.35rem" }}>
+                    {perfComparison.comparability_reasons.join(" ")}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {perfTrends && perfTrends.total_runs > 0 && (
+          <div className="muted" style={{ marginTop: "0.75rem", fontSize: "0.85rem" }}>
+            Performance Trends ({perfTrends.total_runs} runs, {perfTrends.warning_count_total} total warnings):{" "}
+            {Object.entries(perfTrends.by_type_avg_ms || {})
+              .map(([k, v]) => `${k}: ${formatMs(v)}`)
+              .join(" | ")}
           </div>
         )}
       </div>

@@ -175,6 +175,25 @@ export function ChatPage() {
                   <JsonViewer data={task.plan_json} />
                 </div>
 
+                {task.evaluation_json?.adaptive_intelligence ? (
+                  <div>
+                    <div className="stat-label" style={{ marginBottom: 6 }}>
+                      Adaptive Planning Rationale &amp; Provenance
+                    </div>
+                    <div className="muted" style={{ fontSize: "0.85rem", marginBottom: 6 }}>
+                      Strategy:{" "}
+                      <strong>
+                        {task.evaluation_json.adaptive_intelligence.planning_rationale?.selected_strategy || "standard"}
+                      </strong>{" "}
+                      ({task.evaluation_json.adaptive_intelligence.planning_rationale?.task_category || "general"},{" "}
+                      {task.evaluation_json.adaptive_intelligence.planning_rationale?.complexity || "low"})
+                      {" — "}
+                      {task.evaluation_json.adaptive_intelligence.planning_rationale?.reason || ""}
+                    </div>
+                    <JsonViewer data={task.evaluation_json.adaptive_intelligence} />
+                  </div>
+                ) : null}
+
                 <div>
                   <div className="stat-label" style={{ marginBottom: 6 }}>
                     Evaluation & Reflection

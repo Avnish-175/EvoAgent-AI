@@ -517,4 +517,51 @@ export const agentApi = {
     const { data } = await apiClient.get("/evaluations/trends", { params });
     return data;
   },
+
+  startPerformanceBenchmark: async (payload) => {
+    const { data } = await apiClient.post("/benchmarks/performance/runs", payload);
+    return data;
+  },
+
+  listPerformanceBenchmarks: async ({ benchmarkType = null, limit = 25, offset = 0 } = {}) => {
+    const params = { limit, offset };
+    if (benchmarkType) params.benchmark_type = benchmarkType;
+    const { data } = await apiClient.get("/benchmarks/performance/runs", { params });
+    return data;
+  },
+
+  getPerformanceBenchmark: async (runId) => {
+    const { data } = await apiClient.get(`/benchmarks/performance/runs/${runId}`);
+    return data;
+  },
+
+  comparePerformanceBenchmarks: async (baselineRunId, candidateRunId) => {
+    const { data } = await apiClient.post("/benchmarks/performance/compare", {
+      baseline_run_id: baselineRunId,
+      candidate_run_id: candidateRunId,
+    });
+    return data;
+  },
+
+  getPerformanceTrends: async ({ benchmarkType = null, limit = 30 } = {}) => {
+    const params = { limit };
+    if (benchmarkType) params.benchmark_type = benchmarkType;
+    const { data } = await apiClient.get("/benchmarks/performance/trends", { params });
+    return data;
+  },
+
+  getLearningFailures: async (limit = 25) => {
+    const { data } = await apiClient.get("/learning/failures", { params: { limit } });
+    return data;
+  },
+
+  getProcedureDiagnostics: async () => {
+    const { data } = await apiClient.get("/learning/procedures/diagnostics");
+    return data;
+  },
+
+  getLearningLifecycle: async (limit = 25) => {
+    const { data } = await apiClient.get("/learning/lifecycle", { params: { limit } });
+    return data;
+  },
 };

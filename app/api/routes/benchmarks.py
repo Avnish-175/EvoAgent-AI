@@ -9,6 +9,7 @@ from app.api.dependencies import (
     get_evaluation_dataset_service,
     get_evaluation_report_service,
     get_evaluation_runner,
+    get_performance_benchmark_service,
     get_regression_service,
     require_operator,
 )
@@ -24,6 +25,8 @@ from app.evaluation import (
     EvaluationRunNotFoundError,
     EvaluationRunner,
     EvaluationValidationError,
+    PerformanceBenchmarkService,
+    PerformanceRunNotFoundError,
     RegressionService,
 )
 from app.schemas.evaluation import (
@@ -33,6 +36,11 @@ from app.schemas.evaluation import (
     EvaluationDatasetResponse,
     EvaluationRunResponse,
     EvaluationRunStartRequest,
+    PerformanceBenchmarkRunResponse,
+    PerformanceBenchmarkStartRequest,
+    PerformanceCompareRequest,
+    PerformanceComparisonResponse,
+    PerformanceTrendsResponse,
     RegressionReportResponse,
 )
 
@@ -162,6 +170,82 @@ def get_benchmark_run_status(
         run, results = report_service.get_run_details(run_id=run_id, user_id=current_user.id)
     except EvaluationRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post(
+    "/performance/runs",
+    response_model=PerformanceBenchmarkRunResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_performance_benchmark(
+    payload: PerformanceBenchmarkStartRequest,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceBenchmarkRunResponse:
+    """Run a bounded performance & resource benchmark."""
+    return perf_service.run_benchmark(user_id=current_user.id, payload=payload)
+
+
+@router.get("/performance/runs", response_model=List[PerformanceBenchmarkRunResponse])
+def list_performance_benchmarks(
+    benchmark_type: Optional[str] = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> List[PerformanceBenchmarkRunResponse]:
+    """List performance benchmark runs owned by the authenticated operator/admin."""
+    return perf_service.list_runs(
+        user_id=current_user.id,
+        benchmark_type=benchmark_type,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/performance/runs/{run_id}", response_model=PerformanceBenchmarkRunResponse)
+def get_performance_benchmark(
+    run_id: str,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceBenchmarkRunResponse:
+    """Retrieve detailed latency, stage, resource, and LLM usage metrics for a performance benchmark run."""
+    try:
+        return perf_service.get_run(run_id=run_id, user_id=current_user.id)
+    except PerformanceRunNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/performance/compare", response_model=PerformanceComparisonResponse)
+def compare_performance_benchmarks(
+    payload: PerformanceCompareRequest,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceComparisonResponse:
+    """Compare two compatible performance benchmark runs."""
+    try:
+        return perf_service.compare_runs(
+            baseline_run_id=payload.baseline_run_id,
+            candidate_run_id=payload.candidate_run_id,
+            user_id=current_user.id,
+        )
+    except PerformanceRunNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/performance/trends", response_model=PerformanceTrendsResponse)
+def get_performance_trends(
+    benchmark_type: Optional[str] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceTrendsResponse:
+    """View bounded historical performance trends across runs."""
+    return perf_service.get_trends(
+        user_id=current_user.id,
+        benchmark_type=benchmark_type,
+        limit=limit,
+    )
     return _to_run_response(run, results)
 
 
@@ -181,3 +265,79 @@ def compare_benchmark_runs(
         )
     except EvaluationRunNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post(
+    "/performance/runs",
+    response_model=PerformanceBenchmarkRunResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_performance_benchmark(
+    payload: PerformanceBenchmarkStartRequest,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceBenchmarkRunResponse:
+    """Run a bounded performance & resource benchmark."""
+    return perf_service.run_benchmark(user_id=current_user.id, payload=payload)
+
+
+@router.get("/performance/runs", response_model=List[PerformanceBenchmarkRunResponse])
+def list_performance_benchmarks(
+    benchmark_type: Optional[str] = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> List[PerformanceBenchmarkRunResponse]:
+    """List performance benchmark runs owned by the authenticated operator/admin."""
+    return perf_service.list_runs(
+        user_id=current_user.id,
+        benchmark_type=benchmark_type,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/performance/runs/{run_id}", response_model=PerformanceBenchmarkRunResponse)
+def get_performance_benchmark(
+    run_id: str,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceBenchmarkRunResponse:
+    """Retrieve detailed latency, stage, resource, and LLM usage metrics for a performance benchmark run."""
+    try:
+        return perf_service.get_run(run_id=run_id, user_id=current_user.id)
+    except PerformanceRunNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.post("/performance/compare", response_model=PerformanceComparisonResponse)
+def compare_performance_benchmarks(
+    payload: PerformanceCompareRequest,
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceComparisonResponse:
+    """Compare two compatible performance benchmark runs."""
+    try:
+        return perf_service.compare_runs(
+            baseline_run_id=payload.baseline_run_id,
+            candidate_run_id=payload.candidate_run_id,
+            user_id=current_user.id,
+        )
+    except PerformanceRunNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@router.get("/performance/trends", response_model=PerformanceTrendsResponse)
+def get_performance_trends(
+    benchmark_type: Optional[str] = Query(default=None),
+    limit: int = Query(default=30, ge=1, le=100),
+    current_user: UserModel = Depends(require_operator),
+    perf_service: PerformanceBenchmarkService = Depends(get_performance_benchmark_service),
+) -> PerformanceTrendsResponse:
+    """View bounded historical performance trends across runs."""
+    return perf_service.get_trends(
+        user_id=current_user.id,
+        benchmark_type=benchmark_type,
+        limit=limit,
+    )

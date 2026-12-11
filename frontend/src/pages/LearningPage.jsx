@@ -41,6 +41,9 @@ export function LearningPage() {
     refetch: refetchStrategies,
   } = useApiQuery(() => agentApi.getStrategyMetrics(), []);
 
+  const { data: failurePatterns } = useApiQuery(() => agentApi.getLearningFailures(20), []);
+  const { data: procDiagnostics } = useApiQuery(() => agentApi.getProcedureDiagnostics(), []);
+
   const {
     data: schedulerStatus,
     refetch: refetchScheduler,
@@ -651,6 +654,88 @@ export function LearningPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Phase 10: Failure Learning & Procedure Reliability Diagnostics */}
+      <div className="grid-2" style={{ marginTop: "1rem" }}>
+        <div className="card">
+          <div className="card-title">Failure Patterns &amp; Recovery Recommendations</div>
+          {!failurePatterns || failurePatterns.length === 0 ? (
+            <p className="muted">No recurring failure patterns recorded.</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Persistence</th>
+                    <th>Count</th>
+                    <th>Recovery Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {failurePatterns.map((fp, idx) => (
+                    <tr key={fp.id || idx}>
+                      <td>{fp.failure_category}</td>
+                      <td><StatusBadge status={fp.persistence} /></td>
+                      <td>{fp.occurrence_count}</td>
+                      <td>
+                        <div>{fp.recovery_action}</div>
+                        <div className="muted" style={{ fontSize: "0.75rem" }}>{fp.recommendation}</div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div className="card">
+          <div className="card-title">Procedure Reliability &amp; Diagnostics</div>
+          {!procDiagnostics ? (
+            <p className="muted">Loading procedure diagnostics...</p>
+          ) : (
+            <div>
+              <div className="muted" style={{ marginBottom: 8 }}>
+                Healthy: {(procDiagnostics.healthy || []).length} • Unreliable:{" "}
+                {(procDiagnostics.unreliable || []).length} • Conflicting:{" "}
+                {(procDiagnostics.conflicting || []).length} • Obsolete:{" "}
+                {procDiagnostics.obsolete_count ?? 0}
+              </div>
+              {((procDiagnostics.unreliable || []).length > 0 || (procDiagnostics.healthy || []).length > 0) ? (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Procedure</th>
+                        <th>Ver</th>
+                        <th>Success / Fail</th>
+                        <th>Confidence</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...(procDiagnostics.unreliable || []), ...(procDiagnostics.healthy || [])].slice(0, 10).map((p) => (
+                        <tr key={p.id}>
+                          <td className="mono">{p.procedure_key}</td>
+                          <td>v{p.version}</td>
+                          <td>{p.success_count} / {p.failure_count}</td>
+                          <td>{Math.round((p.confidence_score || 0) * 100)}%</td>
+                          <td>
+                            <StatusBadge status={p.is_unreliable ? "failed" : "completed"} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="muted">No active procedures recorded yet.</p>
+              )}
             </div>
           )}
         </div>

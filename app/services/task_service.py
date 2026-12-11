@@ -22,6 +22,8 @@ from app.db.models import (
     TaskModel,
     ToolApprovalModel,
 )
+from app.learning.failure_learner import FailureLearner
+from app.learning.strategy_optimizer import PostgresStrategyOptimizer
 from app.llm.factory import get_llm_provider
 from app.memory.base import MemoryItem, MemoryQuery
 from app.memory.episodic import EpisodeRecord, PostgresEpisodicMemory
@@ -133,15 +135,24 @@ class TaskService:
             semantic_memory=self._semantic_memory,
             procedural_memory=self._procedural_memory,
         )
+        available_tool_names = {t["name"] for t in self._tools.list_tools() if "name" in t}
         context, reused_keys, _ = retriever.retrieve_context(
             goal=task.goal,
             user_id=task.user_id,
             session_id=task.session_id,
+            available_tools=available_tool_names,
         )
 
         strategy_guidance: List[str] = []
         try:
             strategy_guidance = self._learning_service.get_active_strategy_guidance()
+            selected_strat = PostgresStrategyOptimizer(self._db).select_strategy_for_context(
+                task_category="general_reasoning",
+                user_id=task.user_id,
+            )
+            if selected_strat.get("guidance") and selected_strat["guidance"] not in strategy_guidance:
+                strategy_guidance.insert(0, str(selected_strat["guidance"]))
+            context["selected_strategy"] = selected_strat
         except Exception as exc:
             logger.warning("Strategy guidance retrieval failed: %s", exc)
 
@@ -177,12 +188,31 @@ class TaskService:
 
         # Update procedure outcome stats only when task reached a terminal outcome
         if task.status in ("completed", "failed") and reused_keys:
-            succeeded = task.status == "completed"
+            succeeded = task.status == "completed" and bool(
+                (task.evaluation_json or {}).get("task_succeeded", True)
+            )
             for key in reused_keys:
                 self._procedural_memory.record_procedure_outcome(
                     procedure_key=key,
                     succeeded=succeeded,
+                    user_id=task.user_id,
                 )
+
+        # Record structured failure pattern without treating it as successful learning
+        if task.status == "failed" or (
+            task.status == "completed" and (task.evaluation_json or {}).get("task_succeeded") is False
+        ):
+            try:
+                FailureLearner(self._db).analyze_and_record_failure(
+                    user_id=task.user_id,
+                    task_id=task.id,
+                    goal=task.goal,
+                    error_message=task.error_message,
+                    evaluation=task.evaluation_json,
+                    reused_procedure_keys=reused_keys,
+                )
+            except Exception as exc:
+                logger.warning("Failure pattern recording skipped (%s)", exc)
 
         # Store concise semantic insight only for verified completed tasks
         if task.status == "completed" and response_summary:
@@ -274,6 +304,13 @@ class TaskService:
                 "evaluation_attempts": final_state.get("evaluation_attempts", 0),
                 "memory_retrieval_count": final_state.get("memory_retrieval_count", 0),
                 "reused_procedures_count": len(reused_keys),
+            }
+            eval_dict["adaptive_intelligence"] = {
+                "planning_rationale": final_state.get("planning_rationale") or {},
+                "provenance_summary": memory_context.get("provenance_summary") or [],
+                "avoided_procedures": memory_context.get("avoided_procedures") or [],
+                "failure_warnings": memory_context.get("failure_warnings") or [],
+                "selected_strategy": memory_context.get("selected_strategy") or {},
             }
             task.plan_json = final_state.get("plan")
             task.final_response = final_state.get("final_response")

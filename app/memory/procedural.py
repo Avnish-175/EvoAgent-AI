@@ -43,7 +43,11 @@ class ProcedureTemplate(BaseModel):
     success_rate: float = Field(default=0.0, ge=0.0, le=1.0)
     usage_count: int = Field(default=0, ge=0)
     success_count: int = Field(default=0, ge=0)
+    failure_count: int = Field(default=0, ge=0)
     confidence_score: float = Field(default=0.5, ge=0.0, le=1.0)
+    required_tools: List[str] = Field(default_factory=list)
+    is_unreliable: bool = False
+    provenance: Dict[str, Any] = Field(default_factory=dict)
     is_active: bool = True
     is_approved: bool = True
     parent_version_id: Optional[str] = None
@@ -83,9 +87,13 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
             success_rate=float(payload.get("success_rate", 0.0)),
             usage_count=int(payload.get("usage_count", 0)),
             success_count=int(payload.get("success_count", 0)),
+            failure_count=int(payload.get("failure_count", 0)),
             confidence_score=float(
                 row.confidence_score if row.confidence_score is not None else 0.5
             ),
+            required_tools=[str(t) for t in (payload.get("required_tools") or [])],
+            is_unreliable=bool(payload.get("is_unreliable", False)),
+            provenance=dict(payload.get("provenance") or {}),
             is_active=row.is_active,
             is_approved=bool(payload.get("is_approved", True)),
             parent_version_id=row.parent_version_id,
@@ -164,6 +172,10 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
                     "success_rate": procedure.success_rate,
                     "usage_count": procedure.usage_count,
                     "success_count": procedure.success_count,
+                    "failure_count": procedure.failure_count,
+                    "required_tools": procedure.required_tools,
+                    "is_unreliable": procedure.is_unreliable,
+                    "provenance": procedure.provenance,
                     "is_approved": procedure.is_approved,
                 },
                 confidence_score=procedure.confidence_score,
@@ -189,9 +201,11 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         self,
         goal: str,
         user_id: Optional[str] = None,
+        available_tools: Optional[Set[str]] = None,
         limit: int = 3,
+        exclude_unreliable: bool = True,
     ) -> List[ProcedureTemplate]:
-        """Deterministic keyword-based matching against active, approved global or user-owned procedures."""
+        """Context-aware matching against active, approved global or user-owned procedures."""
         goal_tokens = _normalize_tokens(goal)
         if not goal_tokens:
             return []
@@ -217,6 +231,15 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
             tpl = self._to_template(row)
             if not tpl.is_approved:
                 continue
+            if exclude_unreliable and (
+                tpl.is_unreliable
+                or tpl.failure_count > tpl.success_count
+                or (tpl.usage_count >= 2 and tpl.success_rate < 0.4)
+            ):
+                continue
+            if available_tools is not None and tpl.required_tools:
+                if not set(tpl.required_tools).issubset(available_tools):
+                    continue
 
             proc_text = f"{tpl.procedure_key.replace('_', ' ')} {tpl.description} {' '.join(tpl.steps_template)}"
             proc_tokens = _normalize_tokens(proc_text)
@@ -228,11 +251,116 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
                 continue
 
             keyword_score = len(overlap) / max(len(goal_tokens), 1)
-            combined_score = (0.7 * keyword_score) + (0.3 * tpl.confidence_score)
+            combined_score = (
+                (0.50 * keyword_score)
+                + (0.25 * tpl.confidence_score)
+                + (0.25 * tpl.success_rate)
+            )
             scored.append((combined_score, tpl))
 
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [tpl for _, tpl in scored[:limit]]
+
+    def record_procedure_outcome(
+        self,
+        procedure_key: str,
+        succeeded: bool,
+        user_id: Optional[str] = None,
+    ) -> Optional[ProcedureTemplate]:
+        """Record separate success/failure evidence on an active procedure and adjust confidence."""
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type.in_([ARTIFACT_TYPE_PROCEDURE, "skill"]),
+            LearningVersionModel.artifact_key == procedure_key,
+            LearningVersionModel.is_active.is_(True),
+        )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.user_id == user_id,
+                    LearningVersionModel.is_global.is_(True),
+                )
+            )
+        row = q.order_by(desc(LearningVersionModel.version)).first()
+        if row is None:
+            return None
+
+        payload = dict(row.payload_json or {})
+        usage = int(payload.get("usage_count", 0)) + 1
+        succ = int(payload.get("success_count", 0)) + (1 if succeeded else 0)
+        fail = int(payload.get("failure_count", 0)) + (0 if succeeded else 1)
+        rate = round(succ / usage, 4) if usage > 0 else 0.0
+
+        current_conf = float(row.confidence_score if row.confidence_score is not None else 0.5)
+        new_conf = min(0.95, current_conf + 0.05) if succeeded else max(0.05, current_conf - 0.12)
+        is_unreliable = fail >= 2 and (fail > succ or rate < 0.4)
+
+        payload["usage_count"] = usage
+        payload["success_count"] = succ
+        payload["failure_count"] = fail
+        payload["success_rate"] = rate
+        payload["is_unreliable"] = is_unreliable
+        row.payload_json = payload
+        row.confidence_score = round(new_conf, 4)
+        self._db.commit()
+        self._db.refresh(row)
+        return self._to_template(row)
+
+    def get_diagnostics(self, user_id: Optional[str], is_admin: bool = False) -> Dict[str, Any]:
+        """Identify unreliable, repeatedly failing, conflicting, and obsolete procedures."""
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type.in_([ARTIFACT_TYPE_PROCEDURE, "skill"])
+        )
+        if not is_admin and user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.user_id == user_id,
+                    LearningVersionModel.is_global.is_(True),
+                )
+            )
+        rows = q.order_by(LearningVersionModel.artifact_key.asc(), desc(LearningVersionModel.version)).all()
+
+        by_key: Dict[str, List[LearningVersionModel]] = {}
+        for r in rows:
+            by_key.setdefault(r.artifact_key, []).append(r)
+
+        unreliable: List[Dict[str, Any]] = []
+        obsolete: List[Dict[str, Any]] = []
+        conflicting: List[Dict[str, Any]] = []
+        healthy: List[Dict[str, Any]] = []
+
+        for key, versions in by_key.items():
+            active_versions = [v for v in versions if v.is_active]
+            if len(active_versions) > 1:
+                conflicting.append({"procedure_key": key, "active_version_count": len(active_versions)})
+            for v in versions:
+                tpl = self._to_template(v)
+                entry = {
+                    "id": tpl.id,
+                    "procedure_key": tpl.procedure_key,
+                    "version": tpl.version,
+                    "is_active": tpl.is_active,
+                    "usage_count": tpl.usage_count,
+                    "success_count": tpl.success_count,
+                    "failure_count": tpl.failure_count,
+                    "success_rate": tpl.success_rate,
+                    "confidence_score": tpl.confidence_score,
+                    "is_unreliable": tpl.is_unreliable,
+                    "provenance": tpl.provenance,
+                }
+                if not tpl.is_active:
+                    obsolete.append(entry)
+                elif tpl.is_unreliable or tpl.failure_count >= 2:
+                    unreliable.append(entry)
+                else:
+                    healthy.append(entry)
+
+        return {
+            "total_versions": len(rows),
+            "healthy": healthy,
+            "unreliable": unreliable,
+            "conflicting": conflicting,
+            "obsolete_count": len(obsolete),
+        }
 
     def list_procedures(
         self,
