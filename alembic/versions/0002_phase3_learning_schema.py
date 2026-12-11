@@ -7,7 +7,7 @@ Create Date: 2026-12-11
 
 from typing import Sequence, Set, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
@@ -18,11 +18,15 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def _existing_tables() -> Set[str]:
+    if context.is_offline_mode():
+        return set()
     bind = op.get_bind()
     return set(sa.inspect(bind).get_table_names())
 
 
 def _existing_columns(table_name: str) -> Set[str]:
+    if context.is_offline_mode():
+        return set()
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     if table_name not in inspector.get_table_names():
@@ -31,6 +35,8 @@ def _existing_columns(table_name: str) -> Set[str]:
 
 
 def _existing_indexes(table_name: str) -> Set[str]:
+    if context.is_offline_mode():
+        return set()
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     if table_name not in inspector.get_table_names():
@@ -52,7 +58,7 @@ def upgrade() -> None:
     tables = _existing_tables()
 
     # 1. Safely extend learning_versions with Phase 3 columns if missing
-    if "learning_versions" in tables:
+    if context.is_offline_mode() or "learning_versions" in tables:
         cols = _existing_columns("learning_versions")
         if "proposal_id" not in cols:
             op.add_column(
@@ -101,11 +107,12 @@ def upgrade() -> None:
         _create_index_if_missing(
             "ix_learning_versions_status", "learning_versions", ["status"]
         )
-        _create_index_if_missing(
-            "ix_learning_versions_type_key_version",
-            "learning_versions",
-            ["artifact_type", "artifact_key", "version"],
-        )
+        if not context.is_offline_mode():
+            _create_index_if_missing(
+                "ix_learning_versions_type_key_version",
+                "learning_versions",
+                ["artifact_type", "artifact_key", "version"],
+            )
 
     # 2. Create learning_proposals if missing
     if "learning_proposals" not in tables:

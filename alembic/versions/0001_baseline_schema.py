@@ -7,7 +7,7 @@ Create Date: 2026-12-11
 
 from typing import Sequence, Set, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
@@ -18,11 +18,15 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def _existing_tables() -> Set[str]:
+    if context.is_offline_mode():
+        return set()
     bind = op.get_bind()
     return set(sa.inspect(bind).get_table_names())
 
 
 def _existing_indexes(table_name: str) -> Set[str]:
+    if context.is_offline_mode():
+        return set()
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     if table_name not in inspector.get_table_names():

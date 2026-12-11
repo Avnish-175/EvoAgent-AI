@@ -19,6 +19,7 @@ from app.services.learning_service import (
     LearningNotFoundError,
     LearningService,
     LearningStateError,
+    SUPPORTED_ARTIFACT_TYPES,
 )
 
 router = APIRouter(prefix="/learning", tags=["Learning"])
@@ -41,6 +42,11 @@ def list_proposals(
     service: LearningService = Depends(get_learning_service),
 ) -> ProposalListResponse:
     """List learning proposals with optional filtering and pagination."""
+    if artifact_type and artifact_type not in SUPPORTED_ARTIFACT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported artifact_type '{artifact_type}'.",
+        )
     items, total = service.list_proposals(
         status=status_filter,
         artifact_type=artifact_type,
@@ -141,6 +147,11 @@ def list_versions(
     service: LearningService = Depends(get_learning_service),
 ) -> VersionListResponse:
     """List versioned learning artifacts."""
+    if artifact_type and artifact_type not in SUPPORTED_ARTIFACT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unsupported artifact_type '{artifact_type}'.",
+        )
     items, total = service.list_versions(
         artifact_type=artifact_type, limit=limit, offset=offset
     )

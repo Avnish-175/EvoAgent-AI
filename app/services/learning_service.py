@@ -21,6 +21,8 @@ from app.schemas.learning import StrategyMetricsItem
 
 logger = get_logger(__name__)
 
+SUPPORTED_ARTIFACT_TYPES = {"procedure", "skill", "strategy", "procedural_rule"}
+
 
 class LearningNotFoundError(Exception):
     """Raised when a proposal or version is not found."""
@@ -53,6 +55,11 @@ class LearningService:
             .first()
         )
         if existing_run:
+            logger.info(
+                "Skipping duplicate learning cycle: idempotency_key=%s run_id=%s",
+                idempotency_key,
+                existing_run.id,
+            )
             return {"skipped": True, "reason": "Already processed", "run_id": existing_run.id}
 
         try:
@@ -99,6 +106,12 @@ class LearningService:
             )
             self._db.add(run_record)
             self._db.commit()
+            logger.info(
+                "Completed learning cycle: idempotency_key=%s run_id=%s summary=(%s)",
+                idempotency_key,
+                run_record.id,
+                summary,
+            )
 
             return {
                 "skipped": False,
@@ -157,6 +170,12 @@ class LearningService:
         proposal.reviewed_at = datetime.now(timezone.utc)
         self._db.commit()
         self._db.refresh(proposal)
+        logger.info(
+            "Approved learning proposal: proposal_id=%s key=%s reviewed_by=%s",
+            proposal.id,
+            proposal.artifact_key,
+            reviewed_by,
+        )
         return proposal
 
     def reject_proposal(
@@ -173,6 +192,12 @@ class LearningService:
         proposal.reviewed_at = datetime.now(timezone.utc)
         self._db.commit()
         self._db.refresh(proposal)
+        logger.info(
+            "Rejected learning proposal: proposal_id=%s key=%s reviewed_by=%s",
+            proposal.id,
+            proposal.artifact_key,
+            reviewed_by,
+        )
         return proposal
 
     def activate_proposal(
@@ -180,6 +205,10 @@ class LearningService:
     ) -> Tuple[LearningProposalModel, LearningVersionModel]:
         """Activate an explicitly approved proposal as a new LearningVersionModel."""
         proposal = self.get_proposal(proposal_id)
+        if proposal.artifact_type not in SUPPORTED_ARTIFACT_TYPES:
+            raise LearningStateError(
+                f"Unsupported artifact_type '{proposal.artifact_type}'."
+            )
         if proposal.status != "approved":
             raise LearningStateError(
                 f"Proposal must be 'approved' before activation (current status: '{proposal.status}')."
@@ -234,6 +263,14 @@ class LearningService:
             self._db.commit()
             self._db.refresh(proposal)
             self._db.refresh(version_row)
+            logger.info(
+                "Activated proposal: proposal_id=%s version_id=%s type=%s key=%s v%s",
+                proposal.id,
+                version_row.id,
+                version_row.artifact_type,
+                version_row.artifact_key,
+                version_row.version,
+            )
             return proposal, version_row
         except Exception as exc:
             self._db.rollback()
@@ -321,6 +358,12 @@ class LearningService:
 
             self._db.commit()
             self._db.refresh(restore_target or current)
+            logger.info(
+                "Rolled back version: rolled_back_id=%s restored_id=%s key=%s",
+                current.id,
+                restore_target.id if restore_target else None,
+                current.artifact_key,
+            )
             return restore_target or current
         except Exception as exc:
             self._db.rollback()

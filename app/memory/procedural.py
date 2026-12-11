@@ -160,6 +160,13 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
             self._db.add(new_row)
             self._db.commit()
             self._db.refresh(new_row)
+            logger.info(
+                "Registered procedure: key=%s version=v%s active=%s approved=%s",
+                new_row.artifact_key,
+                new_row.version,
+                new_row.is_active,
+                procedure.is_approved,
+            )
             return new_row.id
         except Exception as exc:
             self._db.rollback()
@@ -265,6 +272,12 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
 
             self._db.commit()
             self._db.refresh(target)
+            logger.info(
+                "Updated procedure active state: key=%s version=v%s is_active=%s",
+                target.artifact_key,
+                target.version,
+                target.is_active,
+            )
             return self._to_template(target)
         except Exception as exc:
             self._db.rollback()
@@ -316,6 +329,12 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
 
             self._db.commit()
             self._db.refresh(target_row)
+            logger.info(
+                "Rolled back procedure: key=%s from_v%s to_v%s",
+                procedure_key,
+                active_row.version,
+                target_row.version,
+            )
             return self._to_template(target_row)
         except Exception as exc:
             self._db.rollback()
