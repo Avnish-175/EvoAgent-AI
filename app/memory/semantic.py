@@ -43,6 +43,8 @@ class SemanticMemoryStore(BaseMemoryStore):
 
         metadata = dict(item.metadata)
         metadata["memory_type"] = item.memory_type
+        if item.user_id:
+            metadata["user_id"] = item.user_id
         if item.session_id:
             metadata["session_id"] = item.session_id
         if item.task_id:
@@ -60,7 +62,17 @@ class SemanticMemoryStore(BaseMemoryStore):
         if collection is None:
             return []
 
-        where_filter = {"session_id": query.session_id} if query.session_id else None
+        where_clauses = []
+        if query.user_id:
+            where_clauses.append({"user_id": query.user_id})
+        if query.session_id:
+            where_clauses.append({"session_id": query.session_id})
+        where_filter = None
+        if len(where_clauses) == 1:
+            where_filter = where_clauses[0]
+        elif len(where_clauses) > 1:
+            where_filter = {"$and": where_clauses}
+
         results = collection.query(
             query_texts=[query.query_text],
             n_results=query.top_k,
@@ -78,6 +90,7 @@ class SemanticMemoryStore(BaseMemoryStore):
                     id=ids[idx],
                     memory_type="semantic",
                     content=doc,
+                    user_id=meta.get("user_id"),
                     session_id=meta.get("session_id"),
                     task_id=meta.get("task_id"),
                     metadata=meta,

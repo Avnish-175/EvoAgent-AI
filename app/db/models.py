@@ -28,12 +28,52 @@ def _new_uuid() -> str:
     return str(uuid.uuid4())
 
 
+class UserModel(Base):
+    """Authenticated user account with RBAC role and lockout tracking."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    username: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(
+        String(32), default="user", index=True, nullable=False
+    )  # user | operator | admin
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True, nullable=False)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
+class RevokedTokenModel(Base):
+    """Persisted token revocation list for logout/invalidation."""
+
+    __tablename__ = "revoked_tokens"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class SessionModel(Base):
     """Represents a user conversation/interaction session."""
 
     __tablename__ = "agent_sessions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     title: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     metadata_json: Mapped[Dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -58,6 +98,9 @@ class ConversationMessageModel(Base):
     __tablename__ = "conversation_messages"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     session_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True
     )
@@ -75,6 +118,9 @@ class TaskModel(Base):
     __tablename__ = "tasks"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     session_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("agent_sessions.id", ondelete="CASCADE"), index=True
     )
@@ -112,6 +158,9 @@ class ExecutionLogModel(Base):
     __tablename__ = "execution_logs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     task_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("tasks.id", ondelete="CASCADE"), index=True
     )
@@ -133,6 +182,9 @@ class FeedbackModel(Base):
     __tablename__ = "task_feedback"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     task_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("tasks.id", ondelete="CASCADE"), index=True
     )
@@ -151,6 +203,9 @@ class EpisodicMemoryModel(Base):
     __tablename__ = "episodic_memories"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=True
+    )
     task_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("tasks.id", ondelete="CASCADE"),
@@ -186,6 +241,10 @@ class LearningVersionModel(Base):
     __tablename__ = "learning_versions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    is_global: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     artifact_type: Mapped[str] = mapped_column(
         String(64), nullable=False, index=True
     )  # procedure | skill | strategy | procedural_rule
@@ -213,6 +272,9 @@ class LearningProposalModel(Base):
     __tablename__ = "learning_proposals"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     artifact_type: Mapped[str] = mapped_column(
         String(64), nullable=False, index=True
     )  # skill | strategy
@@ -249,6 +311,9 @@ class LearningRunModel(Base):
     __tablename__ = "learning_runs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     idempotency_key: Mapped[str] = mapped_column(
         String(128), unique=True, index=True, nullable=False
     )
@@ -264,6 +329,9 @@ class ScheduledJobModel(Base):
     __tablename__ = "scheduled_jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     job_key: Mapped[str] = mapped_column(
         String(128), unique=True, index=True, nullable=False
     )
@@ -294,6 +362,9 @@ class BackgroundJobModel(Base):
     __tablename__ = "background_jobs"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     job_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     scheduled_job_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("scheduled_jobs.id", ondelete="SET NULL"), nullable=True, index=True
@@ -331,6 +402,10 @@ class ConsolidatedKnowledgeModel(Base):
     __tablename__ = "consolidated_knowledge"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    is_global: Mapped[bool] = mapped_column(Boolean, default=False, index=True, nullable=False)
     knowledge_key: Mapped[str] = mapped_column(
         String(128), unique=True, index=True, nullable=False
     )
@@ -361,6 +436,9 @@ class StrategySnapshotModel(Base):
     __tablename__ = "strategy_snapshots"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     strategy_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     active_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     total_uses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

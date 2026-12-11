@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.dependencies import get_semantic_memory
-from app.api.routes import health, learning, memory, tasks
+from app.api.routes import auth, health, learning, memory, tasks
 from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.learning.scheduler import SchedulerRunner
@@ -46,6 +46,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(health.router, prefix=settings.api_prefix)
 app.include_router(tasks.router, prefix=settings.api_prefix)
 app.include_router(memory.router, prefix=settings.api_prefix)

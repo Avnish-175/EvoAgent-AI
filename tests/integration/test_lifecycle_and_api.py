@@ -3,15 +3,17 @@
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import (
+    get_current_user,
     get_episodic_memory,
     get_learning_service,
     get_procedural_memory,
     get_semantic_memory,
     get_task_service,
     get_working_memory,
+    require_operator_auth,
 )
 from app.core.config import Settings
-from app.db.models import LearningProposalModel
+from app.db.models import LearningProposalModel, UserModel
 from app.db.session import get_db
 from app.main import app
 from app.memory.episodic import PostgresEpisodicMemory
@@ -59,24 +61,43 @@ def test_full_lifecycle_task_memory_feedback_learning_and_skill_reuse(
     task_service = _build_task_service(db_session, mock_llm, mock_sem)
     learning_service = LearningService(db_session)
 
+    owner = UserModel(
+        id="u-e2e-1",
+        email="e2e@test.local",
+        username="e2e_user",
+        password_hash="not-used",
+        role="user",
+        is_active=True,
+    )
+    db_session.add(owner)
+    db_session.commit()
+
     # 1-4. Create & submit two similar tasks to build validated episodic evidence
-    t1 = task_service.create_task("Calculate compound interest rate", session_id="sess-e2e")
-    t1_done = task_service.submit_task(t1.id)
+    t1 = task_service.create_task(
+        "Calculate compound interest rate", session_id="sess-e2e", user_id=owner.id
+    )
+    t1_done = task_service.submit_task(t1.id, user_id=owner.id)
     assert t1_done.status == "completed"
     assert len(mock_sem.items) == 1  # Semantic insight stored
 
     # 5-6. Submit feedback (triggers idempotent feedback learning cycle)
     task_service.add_feedback(
-        t1.id, FeedbackCreateRequest(rating=5, is_helpful=True, comment="Accurate")
+        t1.id,
+        FeedbackCreateRequest(rating=5, is_helpful=True, comment="Accurate"),
+        user_id=owner.id,
     )
 
     # Second similar task produces enough evidence for a pending skill proposal
-    t2 = task_service.create_task("Calculate compound interest rate", session_id="sess-e2e")
-    t2_done = task_service.submit_task(t2.id)
+    t2 = task_service.create_task(
+        "Calculate compound interest rate", session_id="sess-e2e", user_id=owner.id
+    )
+    t2_done = task_service.submit_task(t2.id, user_id=owner.id)
     assert t2_done.status == "completed"
 
     # 7. Verify pending skill proposal was generated
-    proposals, total = learning_service.list_proposals(status="pending", artifact_type="skill")
+    proposals, total = learning_service.list_proposals(
+        status="pending", artifact_type="skill", user_id=owner.id
+    )
     assert total >= 1
     prop = proposals[0]
     assert prop.status == "pending"
@@ -87,8 +108,10 @@ def test_full_lifecycle_task_memory_feedback_learning_and_skill_reuse(
     assert version.is_active is True
 
     # 10. Later similar task retrieves and reuses the approved skill in planner prompt
-    t3 = task_service.create_task("Calculate compound interest rate", session_id="sess-e2e")
-    t3_done = task_service.submit_task(t3.id)
+    t3 = task_service.create_task(
+        "Calculate compound interest rate", session_id="sess-e2e", user_id=owner.id
+    )
+    t3_done = task_service.submit_task(t3.id, user_id=owner.id)
     assert t3_done.status == "completed"
 
     # Verify planner prompt included the approved procedure/skill guidance
@@ -125,8 +148,20 @@ def test_optional_learning_failure_does_not_break_task_execution(db_session, mon
 def test_learning_and_memory_api_endpoints(db_session):
     working = WorkingMemory()
     semantic = MockSemanticMemory(available=True)
+    operator_user = UserModel(
+        id="op-test-1",
+        email="op@test.local",
+        username="op_test",
+        password_hash="not-used",
+        role="operator",
+        is_active=True,
+    )
+    db_session.add(operator_user)
+    db_session.commit()
 
     app.dependency_overrides[get_db] = lambda: db_session
+    app.dependency_overrides[get_current_user] = lambda: operator_user
+    app.dependency_overrides[require_operator_auth] = lambda: operator_user
     app.dependency_overrides[get_working_memory] = lambda: working
     app.dependency_overrides[get_semantic_memory] = lambda: semantic
     app.dependency_overrides[get_episodic_memory] = lambda: PostgresEpisodicMemory(db_session)

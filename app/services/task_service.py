@@ -34,6 +34,10 @@ class TaskNotFoundError(Exception):
     """Raised when a requested task does not exist."""
 
 
+class TaskAccessDeniedError(Exception):
+    """Raised when a user attempts to access another user's task or session."""
+
+
 class TaskService:
     """Coordinates persistence, memory retrieval/recording, and agent orchestration."""
 
@@ -57,7 +61,9 @@ class TaskService:
         self._procedural_memory = procedural_memory
         self._learning_service = learning_service or LearningService(db=db)
 
-    def get_or_create_session(self, session_id: Optional[str] = None) -> SessionModel:
+    def get_or_create_session(
+        self, session_id: Optional[str] = None, user_id: Optional[str] = None
+    ) -> SessionModel:
         if session_id:
             existing = (
                 self._db.query(SessionModel)
@@ -65,17 +71,30 @@ class TaskService:
                 .first()
             )
             if existing:
+                if user_id is not None and existing.user_id != user_id:
+                    raise TaskAccessDeniedError(
+                        "Access denied to the requested session."
+                    )
                 return existing
 
-        new_session = SessionModel(id=session_id or str(uuid.uuid4()))
+        new_session = SessionModel(
+            id=session_id or str(uuid.uuid4()),
+            user_id=user_id,
+        )
         self._db.add(new_session)
         self._db.commit()
         self._db.refresh(new_session)
         return new_session
 
-    def create_task(self, goal: str, session_id: Optional[str] = None) -> TaskModel:
-        session = self.get_or_create_session(session_id)
+    def create_task(
+        self,
+        goal: str,
+        session_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+    ) -> TaskModel:
+        session = self.get_or_create_session(session_id, user_id=user_id)
         task = TaskModel(
+            user_id=user_id,
             session_id=session.id,
             goal=goal.strip(),
             status="created",
@@ -85,6 +104,7 @@ class TaskService:
         self._db.flush()
         self._db.add(
             ConversationMessageModel(
+                user_id=user_id,
                 session_id=session.id,
                 role="user",
                 content=goal.strip(),
@@ -107,6 +127,7 @@ class TaskService:
             ep_items = self._episodic_memory.retrieve(
                 MemoryQuery(
                     query_text=task.goal,
+                    user_id=task.user_id,
                     session_id=task.session_id,
                     top_k=self._settings.memory_episodic_top_k,
                 )
@@ -128,6 +149,7 @@ class TaskService:
                 sem_items = self._semantic_memory.retrieve(
                     MemoryQuery(
                         query_text=task.goal,
+                        user_id=task.user_id,
                         top_k=self._settings.memory_semantic_top_k,
                     )
                 )
@@ -146,6 +168,7 @@ class TaskService:
         try:
             procs = self._procedural_memory.find_matching_procedures(
                 goal=task.goal,
+                user_id=task.user_id,
                 limit=self._settings.memory_procedural_top_k,
             )
             for p in procs:
@@ -189,6 +212,7 @@ class TaskService:
         try:
             self._episodic_memory.record_episode(
                 EpisodeRecord(
+                    user_id=task.user_id,
                     task_id=task.id,
                     session_id=task.session_id,
                     goal=task.goal,
@@ -220,6 +244,7 @@ class TaskService:
                         MemoryItem(
                             memory_type="semantic",
                             content=insight,
+                            user_id=task.user_id,
                             session_id=task.session_id,
                             task_id=task.id,
                             metadata={"source": "task_completion"},
@@ -233,8 +258,9 @@ class TaskService:
         task_id: str,
         model_override: Optional[str] = None,
         approved_external_tools: bool = False,
+        user_id: Optional[str] = None,
     ) -> TaskModel:
-        task = self.get_task(task_id)
+        task = self.get_task(task_id, user_id=user_id)
         if task.status == "running":
             return task
 
@@ -264,12 +290,13 @@ class TaskService:
         task.model_used = llm.model_name
         self._db.commit()
 
-        # Store active goal in working memory
+        # Store active goal in working memory (user-scoped session key)
         self._working_memory.store(
             MemoryItem(
                 memory_type="working",
                 content=f"Goal: {task.goal}",
-                session_id=task.session_id,
+                user_id=task.user_id,
+                session_id=f"{task.user_id}:{task.session_id}" if task.user_id else task.session_id,
                 task_id=task.id,
             )
         )
@@ -299,6 +326,7 @@ class TaskService:
             for log_entry in final_state.get("execution_logs", []):
                 self._db.add(
                     ExecutionLogModel(
+                        user_id=task.user_id,
                         task_id=task.id,
                         step_index=log_entry.get("step_index", 0),
                         phase=log_entry.get("phase", "unknown"),
@@ -311,6 +339,7 @@ class TaskService:
             if task.final_response:
                 self._db.add(
                     ConversationMessageModel(
+                        user_id=task.user_id,
                         session_id=task.session_id,
                         role="assistant",
                         content=task.final_response,
@@ -326,7 +355,9 @@ class TaskService:
 
             # Run optional, idempotent learning cycle (never blocks task execution)
             try:
-                self._learning_service.run_learning_cycle(task_id=task.id)
+                self._learning_service.run_learning_cycle(
+                    task_id=task.id, user_id=task.user_id
+                )
             except Exception as learn_exc:
                 logger.warning("Post-task learning cycle failed for %s: %s", task.id, learn_exc)
 
@@ -354,22 +385,31 @@ class TaskService:
             self._persist_post_execution_memory(task, reused_keys)
             return task
 
-    def get_task(self, task_id: str) -> TaskModel:
+    def get_task(self, task_id: str, user_id: Optional[str] = None) -> TaskModel:
         task = self._db.query(TaskModel).filter(TaskModel.id == task_id).first()
         if not task:
             raise TaskNotFoundError(f"Task '{task_id}' not found.")
+        if user_id is not None and task.user_id != user_id:
+            raise TaskAccessDeniedError("Access denied to the requested task.")
         return task
 
     def list_tasks(
-        self, session_id: Optional[str] = None, limit: int = 25
+        self,
+        session_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        limit: int = 25,
     ) -> List[TaskModel]:
         query = self._db.query(TaskModel)
+        if user_id is not None:
+            query = query.filter(TaskModel.user_id == user_id)
         if session_id:
             query = query.filter(TaskModel.session_id == session_id)
         return query.order_by(desc(TaskModel.created_at)).limit(limit).all()
 
-    def get_execution_history(self, task_id: str) -> List[ExecutionLogModel]:
-        self.get_task(task_id)
+    def get_execution_history(
+        self, task_id: str, user_id: Optional[str] = None
+    ) -> List[ExecutionLogModel]:
+        self.get_task(task_id, user_id=user_id)
         return (
             self._db.query(ExecutionLogModel)
             .filter(ExecutionLogModel.task_id == task_id)
@@ -377,19 +417,33 @@ class TaskService:
             .all()
         )
 
-    def get_session_messages(self, session_id: str) -> List[ConversationMessageModel]:
-        return (
-            self._db.query(ConversationMessageModel)
-            .filter(ConversationMessageModel.session_id == session_id)
-            .order_by(ConversationMessageModel.created_at.asc())
-            .all()
+    def get_session_messages(
+        self, session_id: str, user_id: Optional[str] = None
+    ) -> List[ConversationMessageModel]:
+        if user_id is not None:
+            sess = (
+                self._db.query(SessionModel)
+                .filter(SessionModel.id == session_id)
+                .first()
+            )
+            if sess and sess.user_id != user_id:
+                raise TaskAccessDeniedError("Access denied to the requested session.")
+        q = self._db.query(ConversationMessageModel).filter(
+            ConversationMessageModel.session_id == session_id
         )
+        if user_id is not None:
+            q = q.filter(ConversationMessageModel.user_id == user_id)
+        return q.order_by(ConversationMessageModel.created_at.asc()).all()
 
     def add_feedback(
-        self, task_id: str, payload: FeedbackCreateRequest
+        self,
+        task_id: str,
+        payload: FeedbackCreateRequest,
+        user_id: Optional[str] = None,
     ) -> FeedbackModel:
-        self.get_task(task_id)
+        task = self.get_task(task_id, user_id=user_id)
         feedback = FeedbackModel(
+            user_id=user_id if user_id is not None else task.user_id,
             task_id=task_id,
             rating=payload.rating,
             is_helpful=payload.is_helpful,
@@ -408,7 +462,7 @@ class TaskService:
         # Trigger idempotent learning cycle for this feedback event
         try:
             self._learning_service.run_learning_cycle(
-                task_id=task_id, feedback_id=feedback.id
+                task_id=task_id, feedback_id=feedback.id, user_id=feedback.user_id
             )
         except Exception as learn_exc:
             logger.warning(

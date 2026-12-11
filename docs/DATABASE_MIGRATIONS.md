@@ -14,6 +14,18 @@ Application startup (`app/main.py`) does **not** run `Base.metadata.create_all()
   - `0001_baseline_schema`: Non-destructively creates Phase 1.5 / Phase 2 tables (`agent_sessions`, `conversation_messages`, `tasks`, `execution_logs`, `task_feedback`, `episodic_memories`, `learning_versions`) if missing.
   - `0002_phase3_learning_schema`: Safely adds Phase 3 columns (`proposal_id`, `status`, `approved_by`, `approved_at`, `activated_at`, `updated_at`) to `learning_versions` and creates `learning_proposals` and `learning_runs` if missing.
   - `0003_phase5_scheduled_learning`: Adds Phase 5 tables (`scheduled_jobs`, `background_jobs`, `consolidated_knowledge`, `strategy_snapshots`) and indexes if missing.
+  - `0004_phase6_auth_rbac_isolation`: Adds `users` and `revoked_tokens` tables, nullable `user_id` ownership foreign keys across user-owned tables, and `is_global` flags on `learning_versions` and `consolidated_knowledge`.
+
+### Legacy Single-User Data Adoption (Phase 6.1)
+
+Existing rows created before Phase 6.1 retain `user_id IS NULL` and are hidden from normal users. After creating an administrator/owner account via `/api/v1/auth/register`, you may inspect and assign legacy rows explicitly in `psql` if desired:
+
+```sql
+-- Example: assign legacy tasks and episodes to a specific user ID
+UPDATE tasks SET user_id = '<OWNER_USER_ID>' WHERE user_id IS NULL;
+UPDATE agent_sessions SET user_id = '<OWNER_USER_ID>' WHERE user_id IS NULL;
+UPDATE episodic_memories SET user_id = '<OWNER_USER_ID>' WHERE user_id IS NULL;
+```
 
 All migrations follow a **non-destructive** policy: `downgrade()` functions do not drop tables or columns or delete user data.
 

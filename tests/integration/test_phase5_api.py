@@ -3,11 +3,13 @@
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import (
+    get_current_user,
     get_job_manager,
     get_learning_service,
     get_scheduled_learning_service,
 )
 from app.core.config import Settings, get_settings
+from app.db.models import UserModel
 from app.db.session import get_db
 from app.learning.job_manager import BackgroundJobManager
 from app.learning.scheduler import ScheduledLearningService
@@ -23,9 +25,20 @@ def test_phase5_scheduler_auth_and_endpoints(db_session):
         learning_max_retries=2,
     )
     mock_sem = MockSemanticMemory(available=True)
+    reader_user = UserModel(
+        id="reader-1",
+        email="reader@test.local",
+        username="reader",
+        password_hash="not-used",
+        role="user",
+        is_active=True,
+    )
+    db_session.add(reader_user)
+    db_session.commit()
 
     app.dependency_overrides[get_db] = lambda: db_session
     app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_current_user] = lambda: reader_user
     app.dependency_overrides[get_learning_service] = lambda: LearningService(db_session)
     app.dependency_overrides[get_job_manager] = lambda: BackgroundJobManager(
         db=db_session, max_retries=2, backoff_seconds=10

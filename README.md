@@ -29,6 +29,18 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
 - **Protected Controls**: `PUT /api/v1/learning/scheduler/config`, `POST /api/v1/learning/scheduler/trigger`, and `POST /api/v1/learning/jobs/{job_id}/retry` require `OPERATOR_API_KEY` via `X-API-Key` or `Authorization: Bearer`.
 - **Safety**: Proposals still require explicit human approval before activation; no source-code modification, safety-policy changes, or arbitrary code/shell execution is permitted.
 
+## Phase 6.1: Multi-User Authentication, RBAC & Data Isolation
+
+- **Authentication (`app/api/routes/auth.py`, `app/core/security.py`, `app/services/auth_service.py`)**:
+  - PBKDF2-HMAC-SHA256 password hashing (600,000 iterations, random 16-byte salt).
+  - Signed HS256 access tokens (`AUTH_SECRET_KEY`) delivered via `HttpOnly` cookie (`evoagent_access_token`) and `Authorization: Bearer` header, with DB-backed revocation (`revoked_tokens`) on `/api/v1/auth/logout`.
+  - Account lockout after `AUTH_MAX_FAILED_ATTEMPTS` failed logins (`AUTH_LOCKOUT_MINUTES`).
+- **Roles (RBAC)**:
+  - `user`: Accesses only their own sessions, tasks, execution logs, feedback, episodic memories, private procedures, and learning proposals, plus globally approved (`is_global=true`) procedures.
+  - `operator`: May approve/reject/activate/rollback learning proposals and trigger/configure scheduled learning & background jobs. Cannot manage users/roles.
+  - `admin`: Full operator permissions plus user account management (`GET /api/v1/auth/users`, `PATCH /users/{id}/status`, `PATCH /users/{id}/role`).
+- **Legacy Data Adoption**: Existing single-user rows have `user_id = NULL` after migration `0004_phase6_auth_rbac_isolation` and are not exposed to arbitrary users. Administrators can inspect and assign legacy rows explicitly in PostgreSQL.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.

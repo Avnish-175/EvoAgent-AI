@@ -1,13 +1,14 @@
-"""FastAPI dependency injection providers."""
+"""FastAPI dependency injection providers, authentication, and RBAC enforcement."""
 
 from functools import lru_cache
 import hmac
-from typing import Optional
+from typing import Callable, Optional
 
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.db.models import UserModel
 from app.db.session import get_db
 from app.learning.job_manager import BackgroundJobManager
 from app.learning.scheduler import ScheduledLearningService
@@ -15,6 +16,7 @@ from app.memory.episodic import PostgresEpisodicMemory
 from app.memory.procedural import PostgresProceduralMemory
 from app.memory.semantic import SemanticMemoryStore
 from app.memory.working import WorkingMemory
+from app.services.auth_service import AuthError, AuthService
 from app.services.learning_service import LearningService
 from app.services.task_service import TaskService
 from app.tools.registry import ToolRegistry, build_default_tool_registry
@@ -57,6 +59,14 @@ def get_learning_service(db: Session = Depends(get_db)) -> LearningService:
     return LearningService(db=db)
 
 
+def get_auth_service(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AuthService:
+    """Provide a request-scoped AuthService."""
+    return AuthService(db=db, settings=settings)
+
+
 def get_job_manager(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -82,31 +92,6 @@ def get_scheduled_learning_service(
     )
 
 
-def require_operator_auth(
-    settings: Settings = Depends(get_settings),
-    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
-    authorization: Optional[str] = Header(default=None),
-) -> str:
-    """Protect sensitive scheduler/job endpoints using OPERATOR_API_KEY."""
-    expected = settings.operator_api_key.strip()
-    if not expected:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Operator authentication is not configured (set OPERATOR_API_KEY).",
-        )
-
-    token = x_api_key
-    if not token and authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-
-    if not token or not hmac.compare_digest(token, expected):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing operator API key.",
-        )
-    return "operator"
-
-
 def get_task_service(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -127,4 +112,96 @@ def get_task_service(
         episodic_memory=episodic_memory,
         procedural_memory=procedural_memory,
         learning_service=learning_service,
+    )
+
+
+def extract_request_token(
+    request: Request,
+    settings: Settings,
+    authorization: Optional[str] = None,
+) -> Optional[str]:
+    """Extract bearer token from Authorization header or HttpOnly cookie."""
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    cookie_token = request.cookies.get(settings.auth_cookie_name)
+    if cookie_token:
+        return cookie_token.strip()
+    return None
+
+
+def get_current_user(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    auth_service: AuthService = Depends(get_auth_service),
+    authorization: Optional[str] = Header(default=None),
+) -> UserModel:
+    """Authenticate the current user from Bearer token or HttpOnly cookie."""
+    token = extract_request_token(request, settings, authorization)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+        )
+    try:
+        return auth_service.validate_token(token)
+    except AuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+
+
+def require_roles(*allowed_roles: str) -> Callable[..., UserModel]:
+    """Dependency factory enforcing RBAC role membership."""
+
+    def _checker(current_user: UserModel = Depends(get_current_user)) -> UserModel:
+        if current_user.role not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Insufficient permissions. Required role: {', '.join(allowed_roles)}.",
+            )
+        return current_user
+
+    return _checker
+
+
+require_operator = require_roles("operator", "admin")
+require_admin = require_roles("admin")
+
+
+def require_operator_auth(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    auth_service: AuthService = Depends(get_auth_service),
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(default=None),
+) -> Optional[UserModel]:
+    """Authorize operator/admin users OR machine-to-machine OPERATOR_API_KEY."""
+    token = extract_request_token(request, settings, authorization)
+    expected = settings.operator_api_key.strip()
+
+    if token:
+        # Support machine-to-machine OPERATOR_API_KEY passed as Bearer token
+        if expected and "." not in token and hmac.compare_digest(token, expected):
+            return None
+        try:
+            user = auth_service.validate_token(token)
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=str(exc),
+            ) from exc
+        if user.role not in ("operator", "admin"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Operator or admin role required.",
+            )
+        return user
+
+    if expected and x_api_key and hmac.compare_digest(x_api_key.strip(), expected):
+        return None
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Operator authentication required.",
     )

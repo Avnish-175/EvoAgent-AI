@@ -1,6 +1,39 @@
 import { apiClient } from "./client";
 
 export const agentApi = {
+  register: async ({ email, username, password }) => {
+    const { data } = await apiClient.post("/auth/register", {
+      email,
+      username,
+      password,
+    });
+    return data;
+  },
+
+  login: async ({ usernameOrEmail, password }) => {
+    const { data } = await apiClient.post("/auth/login", {
+      username_or_email: usernameOrEmail,
+      password,
+    });
+    return data;
+  },
+
+  logout: async () => {
+    await apiClient.post("/auth/logout");
+  },
+
+  getMe: async () => {
+    const { data } = await apiClient.get("/auth/me");
+    return data;
+  },
+
+  changePassword: async ({ currentPassword, newPassword }) => {
+    await apiClient.post("/auth/change-password", {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+  },
+
   getHealth: async () => {
     const { data } = await apiClient.get("/health");
     return data;

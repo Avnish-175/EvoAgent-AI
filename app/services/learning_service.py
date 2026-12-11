@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, func
+from sqlalchemy import desc, func, or_
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -46,6 +46,7 @@ class LearningService:
         self,
         task_id: str,
         feedback_id: Optional[str] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Execute an idempotent learning cycle after task completion or feedback."""
         idempotency_key = f"{task_id}:{feedback_id or 'task'}"
@@ -93,12 +94,17 @@ class LearningService:
                 source_feedback_id=feedback_id,
             )
 
+            for p in skill_proposals + strategy_proposals:
+                if user_id and not p.user_id:
+                    p.user_id = user_id
+
             summary = (
                 f"validated={exp_score.is_validated_for_learning}, "
                 f"skill_proposals={len(skill_proposals)}, "
                 f"strategy_proposals={len(strategy_proposals)}"
             )
             run_record = LearningRunModel(
+                user_id=user_id,
                 idempotency_key=idempotency_key,
                 task_id=task_id,
                 feedback_id=feedback_id,
@@ -129,10 +135,13 @@ class LearningService:
         self,
         status: Optional[str] = None,
         artifact_type: Optional[str] = None,
+        user_id: Optional[str] = None,
         limit: int = 25,
         offset: int = 0,
     ) -> Tuple[List[LearningProposalModel], int]:
         q = self._db.query(LearningProposalModel)
+        if user_id is not None:
+            q = q.filter(LearningProposalModel.user_id == user_id)
         if status:
             q = q.filter(LearningProposalModel.status == status)
         if artifact_type:
@@ -146,12 +155,15 @@ class LearningService:
         )
         return items, int(total)
 
-    def get_proposal(self, proposal_id: str) -> LearningProposalModel:
-        row = (
-            self._db.query(LearningProposalModel)
-            .filter(LearningProposalModel.id == proposal_id)
-            .first()
+    def get_proposal(
+        self, proposal_id: str, user_id: Optional[str] = None
+    ) -> LearningProposalModel:
+        q = self._db.query(LearningProposalModel).filter(
+            LearningProposalModel.id == proposal_id
         )
+        if user_id is not None:
+            q = q.filter(LearningProposalModel.user_id == user_id)
+        row = q.first()
         if not row:
             raise LearningNotFoundError(f"Proposal '{proposal_id}' not found.")
         return row
@@ -240,6 +252,8 @@ class LearningService:
             payload["is_approved"] = True
 
             version_row = LearningVersionModel(
+                user_id=proposal.user_id,
+                is_global=False,
                 artifact_type=proposal.artifact_type,
                 artifact_key=proposal.artifact_key,
                 version=next_version,
@@ -280,10 +294,18 @@ class LearningService:
     def list_versions(
         self,
         artifact_type: Optional[str] = None,
+        user_id: Optional[str] = None,
         limit: int = 25,
         offset: int = 0,
     ) -> Tuple[List[LearningVersionModel], int]:
         q = self._db.query(LearningVersionModel)
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
         if artifact_type:
             q = q.filter(LearningVersionModel.artifact_type == artifact_type)
         total = q.count()
@@ -295,12 +317,20 @@ class LearningService:
         )
         return items, int(total)
 
-    def get_version(self, version_id: str) -> LearningVersionModel:
-        row = (
-            self._db.query(LearningVersionModel)
-            .filter(LearningVersionModel.id == version_id)
-            .first()
+    def get_version(
+        self, version_id: str, user_id: Optional[str] = None
+    ) -> LearningVersionModel:
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.id == version_id
         )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        row = q.first()
         if not row:
             raise LearningNotFoundError(f"Learning version '{version_id}' not found.")
         return row
@@ -392,36 +422,37 @@ class LearningService:
                 guidance.append(str(text))
         return guidance
 
-    def get_overview(self) -> Dict[str, Any]:
-        feedback_rows = (
-            self._db.query(FeedbackModel)
-            .order_by(desc(FeedbackModel.created_at))
-            .limit(25)
-            .all()
-        )
-        version_rows = (
-            self._db.query(LearningVersionModel)
-            .order_by(desc(LearningVersionModel.created_at))
-            .limit(25)
-            .all()
-        )
+    def get_overview(self, user_id: Optional[str] = None) -> Dict[str, Any]:
+        fb_q = self._db.query(FeedbackModel)
+        if user_id is not None:
+            fb_q = fb_q.filter(FeedbackModel.user_id == user_id)
+        feedback_rows = fb_q.order_by(desc(FeedbackModel.created_at)).limit(25).all()
+
+        ver_q = self._db.query(LearningVersionModel)
+        if user_id is not None:
+            ver_q = ver_q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        version_rows = ver_q.order_by(desc(LearningVersionModel.created_at)).limit(25).all()
+
+        prop_base = self._db.query(func.count(LearningProposalModel.id))
+        if user_id is not None:
+            prop_base = prop_base.filter(LearningProposalModel.user_id == user_id)
+
         pending_count = (
-            self._db.query(func.count(LearningProposalModel.id))
-            .filter(LearningProposalModel.status == "pending")
-            .scalar()
-            or 0
+            prop_base.filter(LearningProposalModel.status == "pending").scalar() or 0
         )
         approved_count = (
-            self._db.query(func.count(LearningProposalModel.id))
-            .filter(LearningProposalModel.status.in_(["approved", "activated"]))
-            .scalar()
+            prop_base.filter(
+                LearningProposalModel.status.in_(["approved", "activated"])
+            ).scalar()
             or 0
         )
         rejected_count = (
-            self._db.query(func.count(LearningProposalModel.id))
-            .filter(LearningProposalModel.status == "rejected")
-            .scalar()
-            or 0
+            prop_base.filter(LearningProposalModel.status == "rejected").scalar() or 0
         )
 
         return {

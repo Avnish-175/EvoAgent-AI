@@ -6,9 +6,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_semantic_memory, get_tool_registry
+from app.api.dependencies import get_current_user, get_semantic_memory, get_tool_registry
 from app.core.config import Settings, get_settings
-from app.db.models import TaskModel
+from app.db.models import TaskModel, UserModel
 from app.db.session import get_db
 from app.llm.factory import get_llm_provider
 from app.memory.semantic import SemanticMemoryStore
@@ -47,7 +47,10 @@ def health_check(
 
 
 @router.get("/config")
-def get_public_config(settings: Settings = Depends(get_settings)) -> Dict[str, Any]:
+def get_public_config(
+    _current_user: UserModel = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
     """Expose non-sensitive agent configuration for the dashboard."""
     return {
         "app_name": settings.app_name,
@@ -63,6 +66,7 @@ def get_public_config(settings: Settings = Depends(get_settings)) -> Dict[str, A
 
 @router.get("/tools")
 def list_registered_tools(
+    _current_user: UserModel = Depends(get_current_user),
     tool_registry: ToolRegistry = Depends(get_tool_registry),
 ) -> Dict[str, Any]:
     """List explicitly allowlisted tools registered with the agent."""
@@ -71,26 +75,27 @@ def list_registered_tools(
 
 @router.get("/dashboard/summary")
 def get_dashboard_summary(
+    current_user: UserModel = Depends(get_current_user),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Dict[str, Any]:
-    """Aggregate task counts and recent activity for the React dashboard."""
-    total_tasks = db.query(func.count(TaskModel.id)).scalar() or 0
+    """Aggregate task counts and recent activity scoped to the authenticated user."""
+    base_q = db.query(TaskModel).filter(TaskModel.user_id == current_user.id)
+    total_tasks = base_q.with_entities(func.count(TaskModel.id)).scalar() or 0
     successful_tasks = (
-        db.query(func.count(TaskModel.id))
-        .filter(TaskModel.status == "completed")
+        base_q.filter(TaskModel.status == "completed")
+        .with_entities(func.count(TaskModel.id))
         .scalar()
         or 0
     )
     failed_tasks = (
-        db.query(func.count(TaskModel.id))
-        .filter(TaskModel.status == "failed")
+        base_q.filter(TaskModel.status == "failed")
+        .with_entities(func.count(TaskModel.id))
         .scalar()
         or 0
     )
     recent_tasks = (
-        db.query(TaskModel)
-        .order_by(TaskModel.created_at.desc())
+        base_q.order_by(TaskModel.created_at.desc())
         .limit(8)
         .all()
     )

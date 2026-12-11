@@ -1,5 +1,6 @@
 import React from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { StatusBadge } from "../components/StatusBadge";
 import { useAgentContext } from "../context/AgentContext";
 
 const NAV_ITEMS = [
@@ -12,14 +13,20 @@ const NAV_ITEMS = [
 ];
 
 export function MainLayout() {
-  const { sessionId, modelOverride } = useAgentContext();
+  const { user, logout, sessionId, modelOverride } = useAgentContext();
+  const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate("/login", { replace: true });
+  };
 
   return (
     <div className="app-shell">
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-title">EvoAgent AI</div>
-          <div className="brand-subtitle">Phase 1.5 • Autonomous Agent</div>
+          <div className="brand-subtitle">Phase 6.1 • Multi-User RBAC</div>
         </div>
 
         <nav className="nav-list">
@@ -52,7 +59,16 @@ export function MainLayout() {
             <span>
               Model: <strong>{modelOverride || "Backend Default"}</strong>
             </span>
-            <span className="mono">Session: {sessionId.slice(0, 8)}</span>
+            {user ? (
+              <>
+                <span>
+                  {user.username} <StatusBadge status={user.role} />
+                </span>
+                <button className="btn btn-secondary" onClick={handleLogout}>
+                  Logout
+                </button>
+              </>
+            ) : null}
           </div>
         </header>
 

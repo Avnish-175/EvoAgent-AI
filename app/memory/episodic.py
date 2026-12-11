@@ -19,6 +19,7 @@ class EpisodeRecord(BaseModel):
     """Structured representation of a persisted task episode."""
 
     id: Optional[str] = None
+    user_id: Optional[str] = None
     task_id: str
     session_id: str
     goal: str
@@ -59,6 +60,7 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
         if not item.task_id or not item.session_id:
             raise ValueError("Episodic memory items require both task_id and session_id.")
         episode = EpisodeRecord(
+            user_id=item.user_id,
             task_id=item.task_id,
             session_id=item.session_id,
             goal=item.metadata.get("goal", item.content),
@@ -73,14 +75,16 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
     def retrieve(self, query: MemoryQuery) -> List[MemoryItem]:
         """Retrieve relevant episodic memories for prompt context using keyword filters."""
         episodes, _ = self.search_episodes(
+            user_id=query.user_id,
             session_id=query.session_id,
             query_text=query.query_text,
             limit=query.top_k,
             offset=0,
         )
-        # If session-scoped search returned nothing, fall back to cross-session relevant episodes
+        # If session-scoped search returned nothing, fall back to user-scoped cross-session episodes
         if not episodes and query.session_id and query.query_text.strip():
             episodes, _ = self.search_episodes(
+                user_id=query.user_id,
                 session_id=None,
                 query_text=query.query_text,
                 limit=query.top_k,
@@ -147,6 +151,7 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
                 return existing.id
 
             model = EpisodicMemoryModel(
+                user_id=episode.user_id,
                 task_id=episode.task_id,
                 session_id=episode.session_id,
                 goal=episode.goal,
@@ -181,20 +186,26 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
             self._db.rollback()
             logger.warning("Failed to update episode feedback summary: %s", exc)
 
-    def get_by_id(self, episode_id: str) -> Optional[EpisodeRecord]:
-        row = (
-            self._db.query(EpisodicMemoryModel)
-            .filter(EpisodicMemoryModel.id == episode_id)
-            .first()
+    def get_by_id(
+        self, episode_id: str, user_id: Optional[str] = None
+    ) -> Optional[EpisodeRecord]:
+        q = self._db.query(EpisodicMemoryModel).filter(
+            EpisodicMemoryModel.id == episode_id
         )
+        if user_id is not None:
+            q = q.filter(EpisodicMemoryModel.user_id == user_id)
+        row = q.first()
         return EpisodeRecord.model_validate(row) if row else None
 
-    def get_by_task_id(self, task_id: str) -> Optional[EpisodeRecord]:
-        row = (
-            self._db.query(EpisodicMemoryModel)
-            .filter(EpisodicMemoryModel.task_id == task_id)
-            .first()
+    def get_by_task_id(
+        self, task_id: str, user_id: Optional[str] = None
+    ) -> Optional[EpisodeRecord]:
+        q = self._db.query(EpisodicMemoryModel).filter(
+            EpisodicMemoryModel.task_id == task_id
         )
+        if user_id is not None:
+            q = q.filter(EpisodicMemoryModel.user_id == user_id)
+        row = q.first()
         return EpisodeRecord.model_validate(row) if row else None
 
     def get_recent_episodes(
@@ -207,6 +218,7 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
 
     def search_episodes(
         self,
+        user_id: Optional[str] = None,
         session_id: Optional[str] = None,
         outcome: Optional[str] = None,
         query_text: Optional[str] = None,
@@ -216,6 +228,8 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
         """Search and paginate episodes using PostgreSQL filters."""
         q = self._db.query(EpisodicMemoryModel)
 
+        if user_id is not None:
+            q = q.filter(EpisodicMemoryModel.user_id == user_id)
         if session_id:
             q = q.filter(EpisodicMemoryModel.session_id == session_id)
         if outcome:
@@ -243,9 +257,13 @@ class PostgresEpisodicMemory(EpisodicMemoryInterface):
         )
         return [EpisodeRecord.model_validate(r) for r in rows], int(total)
 
-    def get_stats(self, session_id: Optional[str] = None) -> Dict[str, int]:
+    def get_stats(
+        self, session_id: Optional[str] = None, user_id: Optional[str] = None
+    ) -> Dict[str, int]:
         """Return total, successful, failed, and awaiting_approval episode counts."""
         base = self._db.query(EpisodicMemoryModel)
+        if user_id is not None:
+            base = base.filter(EpisodicMemoryModel.user_id == user_id)
         if session_id:
             base = base.filter(EpisodicMemoryModel.session_id == session_id)
 

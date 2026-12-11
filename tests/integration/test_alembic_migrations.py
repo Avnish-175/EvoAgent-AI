@@ -13,10 +13,11 @@ def test_alembic_revision_graph_order():
     script = ScriptDirectory.from_config(cfg)
 
     heads = script.get_heads()
-    assert heads == ["0003_phase5_scheduled_learning"]
+    assert heads == ["0004_phase6_auth_rbac_isolation"]
 
     revisions = [rev.revision for rev in script.walk_revisions()]
     assert revisions == [
+        "0004_phase6_auth_rbac_isolation",
         "0003_phase5_scheduled_learning",
         "0002_phase3_learning_schema",
         "0001_baseline_schema",
@@ -42,6 +43,8 @@ def test_alembic_offline_sql_generation(capsys):
         "background_jobs",
         "consolidated_knowledge",
         "strategy_snapshots",
+        "users",
+        "revoked_tokens",
     ]
     for tbl in expected_tables:
         assert f"CREATE TABLE {tbl}" in sql_text

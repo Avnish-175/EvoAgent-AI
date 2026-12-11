@@ -88,6 +88,7 @@ def test_procedural_memory_matching_approval_and_version_lifecycle(db_session):
             procedure_key="unapproved_math",
             description="Calculate arithmetic percentages",
             steps_template=["Compute percentage"],
+            is_global=True,
             is_active=True,
             is_approved=False,
         )
@@ -101,6 +102,7 @@ def test_procedural_memory_matching_approval_and_version_lifecycle(db_session):
             description="Calculate arithmetic expression and verify result",
             steps_template=["Run calculator", "Verify units"],
             confidence_score=0.6,
+            is_global=True,
             is_active=True,
             is_approved=True,
         )
@@ -111,6 +113,7 @@ def test_procedural_memory_matching_approval_and_version_lifecycle(db_session):
             description="Calculate arithmetic expression with double-check",
             steps_template=["Parse expression", "Run calculator", "Verify"],
             confidence_score=0.8,
+            is_global=True,
             is_active=True,
             is_approved=True,
         )

@@ -14,6 +14,7 @@ class MemoryItem(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     memory_type: str  # working | episodic | semantic | procedural
     content: str
+    user_id: Optional[str] = None
     session_id: Optional[str] = None
     task_id: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)
@@ -24,6 +25,7 @@ class MemoryQuery(BaseModel):
     """Query parameters for retrieving memory items."""
 
     query_text: str
+    user_id: Optional[str] = None
     session_id: Optional[str] = None
     top_k: int = Field(default=5, ge=1, le=50)
     filters: Dict[str, Any] = Field(default_factory=dict)

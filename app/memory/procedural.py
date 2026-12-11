@@ -6,7 +6,7 @@ import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pydantic import BaseModel, Field
-from sqlalchemy import desc
+from sqlalchemy import desc, or_
 from sqlalchemy.orm import Session
 
 from app.core.logging import get_logger
@@ -34,6 +34,8 @@ class ProcedureTemplate(BaseModel):
     """Versioned reusable declarative procedure template."""
 
     id: Optional[str] = None
+    user_id: Optional[str] = None
+    is_global: bool = False
     procedure_key: str = Field(..., min_length=1, max_length=128)
     version: int = 1
     description: str = Field(..., min_length=1, max_length=2000)
@@ -72,6 +74,8 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         payload = row.payload_json or {}
         return ProcedureTemplate(
             id=row.id,
+            user_id=row.user_id,
+            is_global=row.is_global,
             procedure_key=row.artifact_key,
             version=row.version,
             description=str(payload.get("description", "")),
@@ -93,6 +97,8 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         key = item.metadata.get("procedure_key") or item.id
         steps = item.metadata.get("steps_template") or [item.content]
         proc = ProcedureTemplate(
+            user_id=item.user_id,
+            is_global=bool(item.metadata.get("is_global", False)),
             procedure_key=str(key),
             description=item.content,
             steps_template=[str(s) for s in steps],
@@ -102,7 +108,11 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         return self.register_procedure(proc)
 
     def retrieve(self, query: MemoryQuery) -> List[MemoryItem]:
-        matches = self.find_matching_procedures(goal=query.query_text, limit=query.top_k)
+        matches = self.find_matching_procedures(
+            goal=query.query_text,
+            user_id=query.user_id,
+            limit=query.top_k,
+        )
         return [
             MemoryItem(
                 id=m.id or f"{m.procedure_key}:v{m.version}",
@@ -142,6 +152,8 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
                         row.is_active = False
 
             new_row = LearningVersionModel(
+                user_id=procedure.user_id,
+                is_global=procedure.is_global,
                 artifact_type=ARTIFACT_TYPE_PROCEDURE,
                 artifact_key=procedure.procedure_key,
                 version=next_version,
@@ -174,21 +186,31 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
             raise
 
     def find_matching_procedures(
-        self, goal: str, limit: int = 3
+        self,
+        goal: str,
+        user_id: Optional[str] = None,
+        limit: int = 3,
     ) -> List[ProcedureTemplate]:
-        """Deterministic keyword-based matching against active, approved procedures."""
+        """Deterministic keyword-based matching against active, approved global or user-owned procedures."""
         goal_tokens = _normalize_tokens(goal)
         if not goal_tokens:
             return []
 
-        active_rows = (
-            self._db.query(LearningVersionModel)
-            .filter(
-                LearningVersionModel.artifact_type.in_([ARTIFACT_TYPE_PROCEDURE, "skill"]),
-                LearningVersionModel.is_active.is_(True),
-            )
-            .all()
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type.in_([ARTIFACT_TYPE_PROCEDURE, "skill"]),
+            LearningVersionModel.is_active.is_(True),
         )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        else:
+            q = q.filter(LearningVersionModel.is_global.is_(True))
+
+        active_rows = q.all()
 
         scored: List[Tuple[float, ProcedureTemplate]] = []
         for row in active_rows:
@@ -212,10 +234,21 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         scored.sort(key=lambda pair: pair[0], reverse=True)
         return [tpl for _, tpl in scored[:limit]]
 
-    def list_procedures(self, active_only: bool = False) -> List[ProcedureTemplate]:
+    def list_procedures(
+        self,
+        active_only: bool = False,
+        user_id: Optional[str] = None,
+    ) -> List[ProcedureTemplate]:
         q = self._db.query(LearningVersionModel).filter(
             LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE
         )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
         if active_only:
             q = q.filter(LearningVersionModel.is_active.is_(True))
         rows = q.order_by(
@@ -224,16 +257,23 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
         ).all()
         return [self._to_template(r) for r in rows]
 
-    def get_procedure_versions(self, procedure_key: str) -> List[ProcedureTemplate]:
-        rows = (
-            self._db.query(LearningVersionModel)
-            .filter(
-                LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
-                LearningVersionModel.artifact_key == procedure_key,
-            )
-            .order_by(desc(LearningVersionModel.version))
-            .all()
+    def get_procedure_versions(
+        self,
+        procedure_key: str,
+        user_id: Optional[str] = None,
+    ) -> List[ProcedureTemplate]:
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE,
+            LearningVersionModel.artifact_key == procedure_key,
         )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        rows = q.order_by(desc(LearningVersionModel.version)).all()
         return [self._to_template(r) for r in rows]
 
     def set_procedure_active(
@@ -372,12 +412,18 @@ class PostgresProceduralMemory(ProceduralMemoryInterface):
             self._db.rollback()
             logger.warning("Failed to record outcome for procedure '%s': %s", procedure_key, exc)
 
-    def get_stats(self) -> Dict[str, int]:
-        rows = (
-            self._db.query(LearningVersionModel)
-            .filter(LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE)
-            .all()
+    def get_stats(self, user_id: Optional[str] = None) -> Dict[str, int]:
+        q = self._db.query(LearningVersionModel).filter(
+            LearningVersionModel.artifact_type == ARTIFACT_TYPE_PROCEDURE
         )
+        if user_id is not None:
+            q = q.filter(
+                or_(
+                    LearningVersionModel.is_global.is_(True),
+                    LearningVersionModel.user_id == user_id,
+                )
+            )
+        rows = q.all()
         keys = {r.artifact_key for r in rows}
         active_count = sum(1 for r in rows if r.is_active)
         return {

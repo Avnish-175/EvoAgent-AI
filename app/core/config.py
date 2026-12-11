@@ -32,6 +32,14 @@ class Settings(BaseSettings):
     cors_origins: str = Field(default="http://localhost:5173,http://127.0.0.1:5173")
     operator_api_key: str = Field(default="")
 
+    # Phase 6.1: Authentication & JWT Settings
+    auth_secret_key: str = Field(default="change-me-in-production-use-32-plus-bytes")
+    auth_token_expire_minutes: int = Field(default=60, ge=5, le=10080)
+    auth_cookie_name: str = Field(default="evoagent_access_token")
+    auth_cookie_secure: bool = Field(default=False)
+    auth_max_failed_attempts: int = Field(default=5, ge=3, le=20)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+
     # LLM Provider
     llm_provider: str = Field(default="ollama")
     ollama_base_url: str = Field(default="http://localhost:11434")
