@@ -380,6 +380,7 @@ class ApprovalService:
                 tool_name=approval.tool_name,
                 params=approval.arguments_json or {},
                 approved=True,
+                user_id=approval.user_id,
             )
             now = datetime.now(timezone.utc)
             if tool_res.success:

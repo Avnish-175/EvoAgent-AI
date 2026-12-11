@@ -21,6 +21,7 @@ from app.services.audit_service import AuditService
 from app.services.auth_service import AuthError, AuthService
 from app.services.learning_service import LearningService
 from app.services.task_service import TaskService
+from app.services.workspace_service import WorkspaceService
 from app.tools.registry import ToolRegistry, build_default_tool_registry
 
 
@@ -44,6 +45,16 @@ def get_semantic_memory() -> SemanticMemoryStore:
 def get_tool_registry() -> ToolRegistry:
     """Singleton allowlisted tool registry."""
     return build_default_tool_registry(get_settings())
+
+
+@lru_cache(maxsize=1)
+def get_workspace_service() -> WorkspaceService:
+    """Singleton user-scoped WorkspaceService."""
+    cfg = get_settings()
+    return WorkspaceService(
+        root_directory=cfg.workspace_root_directory,
+        max_file_bytes=cfg.workspace_max_file_bytes,
+    )
 
 
 def get_episodic_memory(db: Session = Depends(get_db)) -> PostgresEpisodicMemory:

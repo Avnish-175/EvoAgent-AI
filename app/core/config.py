@@ -98,8 +98,18 @@ class Settings(BaseSettings):
     agent_max_planning_attempts: int = Field(default=2, ge=1, le=5)
     agent_max_evaluation_attempts: int = Field(default=1, ge=1, le=3)
     agent_max_iterations: int = Field(default=10)
-    tool_allowlist: str = Field(default="calculator")
+    tool_allowlist: str = Field(
+        default="calculator,workspace_files,document_reader,data_analyzer,workspace_report_writer"
+    )
+    tool_execution_timeout_seconds: float = Field(default=15.0, ge=1.0, le=120.0)
     require_approval_for_external_actions: bool = Field(default=True)
+
+    # Phase 8.1: Controlled User Workspaces & Document Limits
+    workspace_root_directory: str = Field(default="./data/workspaces")
+    workspace_max_file_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=50 * 1024 * 1024)
+    workspace_max_pdf_pages: int = Field(default=30, ge=1, le=200)
+    workspace_max_csv_rows: int = Field(default=5000, ge=10, le=50000)
+    workspace_max_csv_cols: int = Field(default=50, ge=1, le=200)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

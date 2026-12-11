@@ -136,6 +136,7 @@ class AgentOrchestrator:
             goal=state["goal"],
             plan=plan_steps,
             approved_external_tools=state.get("approved_external_tools", False),
+            user_id=state.get("user_id"),
         )
 
         for r in records:
@@ -259,10 +260,12 @@ class AgentOrchestrator:
         approved_external_tools: bool = False,
         memory_context: Optional[Dict[str, Any]] = None,
         reused_procedure_keys: Optional[List[str]] = None,
+        user_id: Optional[str] = None,
     ) -> AgentGraphState:
         """Execute the full LangGraph agent pipeline for a task."""
         initial_state: AgentGraphState = {
             "task_id": task_id,
+            "user_id": user_id,
             "session_id": session_id,
             "goal": goal,
             "conversation_context": conversation_context,

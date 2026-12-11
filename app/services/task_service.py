@@ -264,6 +264,7 @@ class TaskService:
                 approved_external_tools=approved_external_tools,
                 memory_context=memory_context,
                 reused_procedure_keys=reused_keys,
+                user_id=task.user_id,
             )
 
             eval_dict = dict(final_state.get("evaluation") or {})

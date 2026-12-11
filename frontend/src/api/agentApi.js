@@ -288,4 +288,35 @@ export const agentApi = {
     });
     return data;
   },
+
+  listWorkspaceFiles: async (limit = 50) => {
+    const { data } = await apiClient.get("/workspace/files", {
+      params: { limit },
+    });
+    return data;
+  },
+
+  inspectDocument: async (path, operation = "extract") => {
+    const { data } = await apiClient.post("/workspace/documents/inspect", {
+      path,
+      operation,
+    });
+    return data;
+  },
+
+  searchDocument: async (path, query) => {
+    const { data } = await apiClient.post("/workspace/documents/search", {
+      path,
+      query,
+    });
+    return data;
+  },
+
+  analyzeStructuredData: async (path, operation = "summary") => {
+    const { data } = await apiClient.post("/workspace/data/analyze", {
+      path,
+      operation,
+    });
+    return data;
+  },
 };

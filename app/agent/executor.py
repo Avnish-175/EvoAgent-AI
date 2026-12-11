@@ -1,6 +1,6 @@
 """Task Executor: runs permitted plan steps using ToolRegistry and LLM reasoning."""
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from app.agent.state import PlanStep, StepExecutionRecord
 from app.core.logging import get_logger
@@ -22,8 +22,9 @@ class TaskExecutor:
         goal: str,
         plan: List[PlanStep],
         approved_external_tools: bool = False,
+        user_id: Optional[str] = None,
     ) -> List[StepExecutionRecord]:
-        """Execute plan steps sequentially, accumulating context for downstream steps."""
+        """Execute plan steps sequentially, accumulating bounded context for downstream steps."""
         records: List[StepExecutionRecord] = []
         prior_outputs: List[str] = []
 
@@ -33,6 +34,7 @@ class TaskExecutor:
                     tool_name=step.tool_name,
                     params=step.tool_params,
                     approved=approved_external_tools,
+                    user_id=user_id,
                 )
                 record = StepExecutionRecord(
                     step_id=step.step_id,
@@ -46,7 +48,8 @@ class TaskExecutor:
                 )
                 records.append(record)
                 if tool_res.success:
-                    prior_outputs.append(f"Step {step.step_id} ({step.tool_name}): {tool_res.output}")
+                    bounded = str(tool_res.output)[:1500]
+                    prior_outputs.append(f"Step {step.step_id} ({step.tool_name}): {bounded}")
                 else:
                     prior_outputs.append(f"Step {step.step_id} ({step.tool_name}) FAILED: {tool_res.error}")
                     if tool_res.requires_approval:
@@ -110,7 +113,7 @@ class TaskExecutor:
         summary_lines = []
         for r in records:
             status = "SUCCESS" if r.success else "FAILED"
-            detail = r.output if r.success else r.error
+            detail = str(r.output)[:1500] if r.success else r.error
             summary_lines.append(f"- Step {r.step_id} [{status}] ({r.description}): {detail}")
 
         prompt = (

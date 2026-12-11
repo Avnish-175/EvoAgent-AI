@@ -58,6 +58,7 @@ class SafetyPolicy:
         tool_name: str,
         permission: str = "unknown",
         is_external: bool = False,
+        requires_explicit_approval: bool = False,
         approved: bool = False,
     ) -> SafetyDecision:
         """Validate whether a tool invocation is permitted."""
@@ -88,8 +89,10 @@ class SafetyPolicy:
                 reason=f"Tool '{tool_name}' has unrecognized permission '{permission}'.",
             )
 
-        needs_approval = (permission in APPROVAL_REQUIRED_PERMISSIONS) or (
-            is_external and self._require_approval_for_external
+        needs_approval = (
+            (permission in APPROVAL_REQUIRED_PERMISSIONS)
+            or requires_explicit_approval
+            or (is_external and self._require_approval_for_external)
         )
         if needs_approval and not approved:
             logger.info(

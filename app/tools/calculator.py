@@ -3,7 +3,7 @@
 import ast
 import math
 import operator
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -116,7 +116,7 @@ class CalculatorTool(BaseTool):
         "required": ["expression"],
     }
 
-    def execute(self, params: Dict[str, Any]) -> ToolResult:
+    def execute(self, params: Dict[str, Any], user_id: Optional[str] = None) -> ToolResult:
         try:
             validated = CalculatorInput(**params)
         except ValidationError as exc:

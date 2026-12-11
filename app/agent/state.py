@@ -53,6 +53,7 @@ class AgentGraphState(TypedDict, total=False):
     """LangGraph state dictionary passed across orchestration nodes."""
 
     task_id: str
+    user_id: Optional[str]
     session_id: str
     goal: str
     conversation_context: List[Dict[str, str]]

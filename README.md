@@ -55,6 +55,16 @@ An independent, general-purpose, CPU-only self-learning AI agent built with Pyth
 - **Bounded Planning & Fast Paths (`app/agent/planner.py`, `app/agent/evaluator.py`, `app/agent/reflection.py`)**: Uses deterministic fast paths for simple arithmetic and tool-only evaluation/reflection, enforces `AGENT_MAX_PLANNING_ATTEMPTS`, `AGENT_MAX_EVALUATION_ATTEMPTS`, and `OLLAMA_NUM_PREDICT`, and rejects unregistered tools invented by the LLM.
 - **Observability Metrics (`app/services/metrics_service.py`, `GET /api/v1/metrics`)**: Tracks user-scoped task success rate, average duration, LLM calls per task, procedure reuse rate, tool success rate, and proposal acceptance rate.
 
+## Phase 8.1: Controlled Local Tools & Document Intelligence
+
+- **User-Scoped Workspace (`app/services/workspace_service.py`)**: Isolates each user under `WORKSPACE_ROOT_DIRECTORY/<user_id>` with strict path-traversal, absolute-path, symlink-escape, restricted-file (`.env`, `.db`, scripts), and `WORKSPACE_MAX_FILE_BYTES` enforcement.
+- **Controlled Tools (`app/tools/`)**:
+  - `workspace_files` (`read`): list, metadata, bounded text excerpts, and text search.
+  - `document_reader` (`read`): bounded extraction, metadata, and search for `.txt`, `.md`, `.pdf` (`pypdf`), `.docx` (`python-docx`), `.csv`, and `.json`, framing text as untrusted data.
+  - `data_analyzer` (`read`): eval-free CSV/JSON inspection, descriptive stats, filtering, sorting, and group aggregation via `pandas`.
+  - `workspace_report_writer` (`internal_write`, approval-gated): exports new `.md`/`.txt`/`.json`/`.csv` reports with CSV formula-injection sanitization and no-overwrite/no-delete enforcement.
+- **Workspace API & UI (`/api/v1/workspace/*`, `WorkspacePage.jsx`)**: Authenticated file listing, plain-text document preview, search, CSV/JSON summary, and registered tool inspection.
+
 ## Setup (Local)
 
 1. Copy `.env.example` to `.env` and set your PostgreSQL 16+ credentials and Ollama settings.
