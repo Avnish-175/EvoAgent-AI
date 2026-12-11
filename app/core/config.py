@@ -1,0 +1,86 @@
+"""Application configuration loaded from environment variables."""
+
+from functools import lru_cache
+from typing import List, Optional
+from urllib.parse import quote_plus
+
+from pydantic import Field, computed_field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Centralized configuration for EvoAgent AI."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = Field(default="EvoAgent AI")
+    app_env: str = Field(default="development")
+    app_version: str = Field(default="0.1.0")
+    debug: bool = Field(default=False)
+    log_level: str = Field(default="INFO")
+
+    # API
+    api_host: str = Field(default="0.0.0.0")
+    api_port: int = Field(default=8000)
+    api_prefix: str = Field(default="/api/v1")
+
+    # LLM Provider
+    llm_provider: str = Field(default="ollama")
+    ollama_base_url: str = Field(default="http://localhost:11434")
+    ollama_model: str = Field(default="qwen2.5:1.5b")
+    ollama_timeout_seconds: float = Field(default=120.0)
+    ollama_temperature: float = Field(default=0.2)
+    ollama_num_ctx: int = Field(default=4096)
+    ollama_num_thread: int = Field(default=4)
+
+    # PostgreSQL Database
+    postgres_host: str = Field(default="localhost")
+    postgres_port: int = Field(default=5432)
+    postgres_user: str = Field(default="evoagent")
+    postgres_password: str = Field(default="")
+    postgres_db: str = Field(default="evoagent_db")
+    database_url: Optional[str] = Field(default=None)
+    db_pool_size: int = Field(default=5)
+    db_max_overflow: int = Field(default=10)
+    db_echo: bool = Field(default=False)
+
+    # ChromaDB
+    chroma_persist_directory: str = Field(default="./data/chromadb")
+    chroma_collection_prefix: str = Field(default="evoagent")
+
+    # Agent & Safety
+    agent_max_plan_steps: int = Field(default=6)
+    agent_max_iterations: int = Field(default=10)
+    tool_allowlist: str = Field(default="calculator")
+    require_approval_for_external_actions: bool = Field(default=True)
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def sqlalchemy_database_uri(self) -> str:
+        """Build SQLAlchemy PostgreSQL (psycopg3) URI without hardcoding credentials."""
+        if self.database_url:
+            return self.database_url
+        encoded_user = quote_plus(self.postgres_user)
+        encoded_password = quote_plus(self.postgres_password)
+        return (
+            f"postgresql+psycopg://{encoded_user}:{encoded_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def allowed_tools(self) -> List[str]:
+        """Parse comma-separated tool allowlist."""
+        return [t.strip() for t in self.tool_allowlist.split(",") if t.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()
